@@ -6,6 +6,44 @@
 
 ---
 
+## 2026-12-16 12:21 — ワークスペースの保存ディレクトリ（last_cwd）を OSC 7 なしでも更新（GUI）
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `2277313fa`（working tree クリーン、dirty なし） |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) |
+| ビルド日時 | 2026-12-16 12:20–12:21 JST |
+| `wezterm-gui`（配置後） | `d84ba67a2b10ad81f2d8c4381d542cb6f1fc6096c502c99821e1186455765835` |
+| `wezterm`（配置後） | `09c92bb7f9f108df0e82ddae59800a3a5f8ff0d0a156f465356c7e9f560e9dab` |
+| `wezterm-mux-server`（配置後） | `1aac1b6f5c6d875e4ec73730ebb1bea5893c629ca8c67338c514de344a83455b` |
+| `strip-ansi-escapes`（配置後） | `588b153ee1dc6c77cb999b3b6635da5eab4a743fdc27adcf28e1119cfe21e291` |
+| 署名 | ad-hoc (`codesign --force --deep --sign -`)、ステージ先と配置後の `--verify --deep --strict` 双方合格 |
+| 配置日時 | 2026-12-16 12:21 JST |
+| 旧バンドル退避先 | `/private/tmp/Terminal-Harbor-previous-20261216d.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+変更は `wezterm-client`（GUI 側 `ClientPane`）と `wezterm-gui` のみ。mux サーバーは
+無変更なので保持再起動で十分。
+
+**撤回した配置（12:16）:** 同日 12:16 に配置した `e86445f07` は、render delta の処理中
+（renderable ロック保持中）に cwd 変更 Alert を同期発行し、リスナーが同じロックを取りに行って
+GUI メインスレッドがデッドロックした（`sample` で `apply_changes_to_surface` →
+`get_current_working_dir` → `lock_slow` を確認）。12:17 に 12:05 版へ戻し、応答しない GUI
+（pid 16084、実行ファイル名を確認）を終了して `open` で再起動。mux 51031 とペイン 12 件は継続。
+該当コミットは未 push のまま修正して `fb96c5749` に置き換えた（Alert をメインスレッドへ遅延）。
+退避先: `/private/tmp/Terminal-Harbor-deadlock-20261216.app`。
+
+配置後の受け入れ確認:
+- GUI 17097。mux 51031 とペイン 12 件は継続、port 7780 を新 GUI が listen。
+- `sample` で GUI メインスレッドにロック待ちがないこと、ログにエラーがないことを確認。
+- `workspaces-v1.json` の `last_cwd` が 12:21 に更新され、9 ワークスペースすべてで
+  `wezterm cli list` の作業中ペインの cwd と一致（以前は全件 `/Users/example`）。
+
+**未確認:** 実際に `cd` した直後の `last_cwd` 更新と、2 ウィンドウのワークスペースで
+ウィンドウを切り替えたときの更新（ユーザーのペインへの入力を避けたため）。
+
+---
+
 ## 2026-12-16 12:05 — 複数ウィンドウを持つワークスペースのディレクトリ表示（GUI）
 
 | 項目 | 値 |
