@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-16 12:05 — 複数ウィンドウを持つワークスペースのディレクトリ表示（GUI）
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `857ff4e50`（working tree クリーン、dirty なし） |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) |
+| ビルド日時 | 2026-12-16 12:04–12:05 JST |
+| `wezterm-gui`（配置後） | `ee542325925fe5f0379ae110f8d6616894cc17a94b1f61f20f5bf979283d212a` |
+| `wezterm`（配置後） | `8c347115c894dfc08636e9e14a1697c10b1d0acaeda2ae4cd8ccf7efbde18815` |
+| `wezterm-mux-server`（配置後） | `e0f43bb4267be2673cb3fc9fbae9217b19b2738b0e5452fe238eaa1b8afe9eb7` |
+| `strip-ansi-escapes`（配置後） | `588b153ee1dc6c77cb999b3b6635da5eab4a743fdc27adcf28e1119cfe21e291` |
+| 署名 | ad-hoc (`codesign --force --deep --sign -`)、ステージ先と配置後の `--verify --deep --strict` 双方合格 |
+| 配置日時 | 2026-12-16 12:05 JST |
+| 旧バンドル退避先 | `/private/tmp/Terminal-Harbor-previous-20261216.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+変更は `wezterm-gui` のみ（サイドバー／モバイル bridge のディレクトリ解決が、ワークスペース内で
+最後にフォーカスされたウィンドウを優先する）。mux・ワイヤプロトコル・HTTP 契約は無変更なので
+保持再起動で十分。テンプレート由来の ANGLE dylib は `otool -L` で参照なしを確認して除外。
+
+配置後の受け入れ確認:
+- GUI 51024→14613。`wezterm cli list-clients` に新 GUI PID が接続し、mux 51031 と
+  `wezterm cli list` のペイン 12 件は継続（セッション保持）。
+- port 7780 を新 GUI PID が listen。
+
+**未確認（実機操作が必要）:** 2 ウィンドウを持つワークスペースで作業側ウィンドウを
+フォーカスしたとき、サイドバー行とモバイルの directory がそのウィンドウの cwd になること。
+unit test はウィンドウ優先順の決定のみを検証している。
+
+---
+
 ## 2026-11-23 18:05 — サイドバーのスクロール、Pairing メニュー、iPad (Sidecar) 移動（GUI）
 
 | 項目 | 値 |
