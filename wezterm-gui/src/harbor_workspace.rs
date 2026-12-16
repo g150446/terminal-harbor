@@ -501,6 +501,11 @@ pub fn record_active_pane_cwd(pane_id: mux::pane::PaneId) -> anyhow::Result<()> 
     else {
         return Ok(());
     };
+    // Save only what the sidebar shows. Otherwise a second window's directory
+    // wins whenever its pane reports last, as every pane does on attach.
+    if workspace_windows(&mux, &workspace).first() != Some(&window_id) {
+        return Ok(());
+    }
 
     let mut registry = REGISTRY.lock();
     load_if_needed(&mut registry);

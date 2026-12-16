@@ -199,7 +199,10 @@ invalidate the window:
   shells without OSC 7, whose CWD the host finds by process inspection. The
   same alert makes `record_active_pane_cwd()` persist the active pane's CWD to
   `last_cwd`; without it `last_cwd` stayed at the directory the workspace was
-  created in until a full restart;
+  created in until a full restart. The alert is posted to the main thread,
+  because its listeners read the CWD back through the renderable lock the
+  delta handler holds. Only the window that describes the workspace (see
+  Directory selection) is saved, and focusing a window saves its directory;
 - `MuxNotification::PaneFocused` after selecting another split pane;
 - GUI window focus, because it can change which window describes the
   workspace;

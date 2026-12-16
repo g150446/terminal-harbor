@@ -576,6 +576,11 @@ impl TermWindow {
 
         if focused {
             crate::harbor_workspace::note_focused_window(self.mux_window_id);
+            if let Some(pane) = self.get_active_pane_no_overlay() {
+                if let Err(err) = crate::harbor_workspace::record_active_pane_cwd(pane.pane_id()) {
+                    log::error!("saving focused window directory: {err:#}");
+                }
+            }
             self.invalidate_harbor_sidebar();
         }
 
