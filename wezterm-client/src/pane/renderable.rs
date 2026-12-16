@@ -351,7 +351,9 @@ impl RenderableInner {
         }
         self.dimensions = delta.dimensions;
         self.title = delta.title;
-        self.working_dir = delta.working_dir.map(Into::into);
+        let working_dir: Option<Url> = delta.working_dir.map(Into::into);
+        let working_dir_changed = working_dir != self.working_dir;
+        self.working_dir = working_dir;
         log::trace!(
             "server says: seqno from {} -> {} for local_pane_id={}",
             self.seqno,
@@ -372,6 +374,25 @@ impl RenderableInner {
             self.local_pane_id
         );
         Mux::get().notify(mux::MuxNotification::PaneOutput(self.local_pane_id));
+        // The server raises CurrentWorkingDirectoryChanged only for OSC 7.
+        // A shell without that integration has its directory found by
+        // process inspection on the server, which reaches this client in the
+        // render delta and nowhere else, so raise the alert from here too.
+        // Listeners only compare and store, so the duplicate after OSC 7 is
+        // harmless, and this copy is the one that arrives with the new value.
+        // It is deferred because listeners read the directory back through
+        // ClientPane::get_current_working_dir, which takes the renderable lock
+        // that our caller holds; notifying inline deadlocks the main thread.
+        if working_dir_changed {
+            let pane_id = self.local_pane_id;
+            promise::spawn::spawn_into_main_thread(async move {
+                Mux::get().notify(mux::MuxNotification::Alert {
+                    pane_id,
+                    alert: wezterm_term::Alert::CurrentWorkingDirectoryChanged,
+                });
+            })
+            .detach();
+        }
 
         let mut to_fetch = RangeSet::new();
         log::trace!("dirty as of seq {} -> {:?}", delta.seqno, dirty);

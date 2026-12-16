@@ -192,8 +192,14 @@ The sidebar layout is cached in `TermWindow.harbor_sidebar`. Any event that can
 change the selected pane or its CWD must call `invalidate_harbor_sidebar()` and
 invalidate the window:
 
-- `Alert::CurrentWorkingDirectoryChanged` after OSC 7 or local process CWD
-  detection;
+- `Alert::CurrentWorkingDirectoryChanged`. The session host raises it only
+  for OSC 7, so the GUI's `ClientPane` also raises it whenever a render delta
+  from the host carries a different CWD (`apply_changes_to_surface` in
+  `wezterm-client/src/pane/renderable.rs`). That second source is what covers
+  shells without OSC 7, whose CWD the host finds by process inspection. The
+  same alert makes `record_active_pane_cwd()` persist the active pane's CWD to
+  `last_cwd`; without it `last_cwd` stayed at the directory the workspace was
+  created in until a full restart;
 - `MuxNotification::PaneFocused` after selecting another split pane;
 - GUI window focus, because it can change which window describes the
   workspace;
