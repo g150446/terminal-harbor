@@ -3,7 +3,7 @@ use mux::Mux;
 use mux::pane::CachePolicy;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -275,6 +275,11 @@ struct WorkspaceRegistry {
     state: PersistedWorkspaceState,
     loaded: bool,
     reset_in_progress: bool,
+    /// The window the user last focused in each mux workspace. A workspace
+    /// can hold several windows, and only the one being worked in describes
+    /// it; the lowest window id is often a stale shell left in the start
+    /// directory. Not persisted: window ids do not survive a restart.
+    focused_windows: HashMap<String, mux::window::WindowId>,
 }
 
 lazy_static::lazy_static! {
@@ -393,9 +398,39 @@ fn pane_directory_name(pane: &std::sync::Arc<dyn mux::pane::Pane>) -> Option<Str
         })
 }
 
+/// Order in which a workspace's windows are consulted: the last focused one
+/// first, then the rest by id.
+fn windows_by_preference(
+    mut windows: Vec<mux::window::WindowId>,
+    focused: Option<mux::window::WindowId>,
+) -> Vec<mux::window::WindowId> {
+    if let Some(index) = focused.and_then(|id| windows.iter().position(|w| *w == id)) {
+        let preferred = windows.remove(index);
+        windows.insert(0, preferred);
+    }
+    windows
+}
+
+fn workspace_windows(mux: &Mux, mux_workspace: &str) -> Vec<mux::window::WindowId> {
+    let focused = REGISTRY.lock().focused_windows.get(mux_workspace).copied();
+    windows_by_preference(mux.iter_windows_in_workspace(mux_workspace), focused)
+}
+
+/// Remember the window being worked in, so the sidebar describes the
+/// workspace by it rather than by whichever window has the lowest id.
+pub fn note_focused_window(window_id: mux::window::WindowId) {
+    let mux = Mux::get();
+    let Some(workspace) = mux
+        .get_window(window_id)
+        .map(|window| window.get_workspace().to_string())
+    else {
+        return;
+    };
+    REGISTRY.lock().focused_windows.insert(workspace, window_id);
+}
+
 fn active_directory_for_workspace(mux: &Mux, workspace: &HarborWorkspace) -> String {
-    let active = mux
-        .iter_windows_in_workspace(&workspace.mux_workspace)
+    let active = workspace_windows(mux, &workspace.mux_workspace)
         .into_iter()
         .next()
         .and_then(|window_id| mux.get_active_tab_for_window(window_id))
@@ -407,8 +442,14 @@ fn active_directory_for_workspace(mux: &Mux, workspace: &HarborWorkspace) -> Str
         .unwrap_or_else(|| "Session workspace".to_string())
 }
 
-fn root_for_workspace(mux: &Mux, workspace: &str) -> Option<PathBuf> {
-    for window_id in mux.iter_windows_in_workspace(workspace) {
+/// `focused` is passed in rather than read here because some callers already
+/// hold the registry lock.
+fn root_for_workspace(
+    mux: &Mux,
+    workspace: &str,
+    focused: Option<mux::window::WindowId>,
+) -> Option<PathBuf> {
+    for window_id in windows_by_preference(mux.iter_windows_in_workspace(workspace), focused) {
         if let Some(tab) = mux.get_active_tab_for_window(window_id) {
             if let Some(pane) = tab.get_active_pane() {
                 if let Some(root) = pane_root(&pane) {
@@ -471,10 +512,12 @@ pub fn record_active_pane_cwd(pane_id: mux::pane::PaneId) -> anyhow::Result<()> 
 
 pub fn snapshot_workspace_cwds() -> anyhow::Result<()> {
     let mux = Mux::get();
+    let focused = REGISTRY.lock().focused_windows.clone();
     let observations: Vec<_> = workspaces()
         .into_iter()
         .filter_map(|workspace| {
-            root_for_workspace(&mux, &workspace.mux_workspace)
+            let preferred = focused.get(&workspace.mux_workspace).copied();
+            root_for_workspace(&mux, &workspace.mux_workspace, preferred)
                 .map(|cwd| (workspace.mux_workspace, cwd))
         })
         .collect();
@@ -675,7 +718,10 @@ pub fn ensure_current_workspace(mux_window_id: mux::window::WindowId) {
         .get_active_tab_for_window(mux_window_id)
         .and_then(|tab| tab.get_active_pane())
         .and_then(|pane| pane_root(&pane))
-        .or_else(|| root_for_workspace(&mux, &active));
+        .or_else(|| {
+            let focused = registry.focused_windows.get(&active).copied();
+            root_for_workspace(&mux, &active, focused)
+        });
     let fallback = active.clone();
     let base = root
         .as_ref()
@@ -1152,6 +1198,7 @@ mod tests {
             },
             loaded: true,
             reset_in_progress: false,
+            focused_windows: HashMap::new(),
         };
 
         assert!(!set_last_cwd(
@@ -1369,6 +1416,19 @@ mod tests {
         let (_, next) = remove_workspace_from_state(&mut state, "last").unwrap();
         assert_eq!(next.unwrap().mux_workspace, "first");
         assert_eq!(state.workspaces[0].order, 0);
+    }
+
+    #[test]
+    fn focused_window_describes_a_workspace_with_several_windows() {
+        assert_eq!(windows_by_preference(vec![11, 12], Some(12)), vec![12, 11]);
+        assert_eq!(windows_by_preference(vec![3, 7, 9], Some(7)), vec![7, 3, 9]);
+    }
+
+    #[test]
+    fn closed_or_unknown_focused_window_falls_back_to_lowest_id() {
+        assert_eq!(windows_by_preference(vec![11, 12], Some(40)), vec![11, 12]);
+        assert_eq!(windows_by_preference(vec![11, 12], None), vec![11, 12]);
+        assert_eq!(windows_by_preference(vec![], Some(1)), Vec::<usize>::new());
     }
 
     #[test]

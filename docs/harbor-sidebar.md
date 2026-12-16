@@ -159,8 +159,15 @@ for the mobile JSON API.
 `harbor_workspace::rows()` resolves the label for every workspace using this
 precedence:
 
-1. Take the lowest-ID mux window in the workspace. Workspaces normally have
-   one window; this makes the multi-window fallback deterministic.
+1. Take the mux window the user last focused in that workspace
+   (`note_focused_window`, fed by GUI window focus and `PaneFocused`). If none
+   was recorded in this GUI process, or that window has closed, take the
+   lowest-ID window. A workspace can hold several windows — for example a
+   leftover shell still in the start directory next to the window being
+   worked in — and always reading the lowest ID pinned the label to the stale
+   one. The record is in memory only, since window IDs do not survive a
+   restart; `snapshot_workspace_cwds()` uses the same order when it saves
+   `last_cwd` before a restart.
 2. Read that window's active tab.
 3. Read the active pane in that tab.
 4. Call `get_current_working_dir(CachePolicy::AllowStale)` and keep only the
@@ -188,6 +195,8 @@ invalidate the window:
 - `Alert::CurrentWorkingDirectoryChanged` after OSC 7 or local process CWD
   detection;
 - `MuxNotification::PaneFocused` after selecting another split pane;
+- GUI window focus, because it can change which window describes the
+  workspace;
 - `MuxNotification::WindowInvalidated`, which covers active-tab and structural
   window changes;
 - `TermWindowNotif::SwitchToMuxWindow`, because the physical window is reused

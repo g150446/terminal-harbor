@@ -82,10 +82,15 @@ impl GuiFrontEnd {
                         let mux = Mux::get();
                         if let Err(err) = mux.focus_pane_and_containing_tab(pane_id) {
                             log::error!("Error reconciling PaneFocused notification: {err:#}");
-                        } else if let Err(err) =
-                            crate::harbor_workspace::record_active_pane_cwd(pane_id)
-                        {
-                            log::error!("saving focused workspace directory: {err:#}");
+                        } else {
+                            if let Some((_, window_id, _)) = mux.resolve_pane_id(pane_id) {
+                                crate::harbor_workspace::note_focused_window(window_id);
+                            }
+                            if let Err(err) =
+                                crate::harbor_workspace::record_active_pane_cwd(pane_id)
+                            {
+                                log::error!("saving focused workspace directory: {err:#}");
+                            }
                         }
                     })
                     .detach();

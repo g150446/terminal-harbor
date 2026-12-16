@@ -574,6 +574,11 @@ impl TermWindow {
             pane.focus_changed(focused);
         }
 
+        if focused {
+            crate::harbor_workspace::note_focused_window(self.mux_window_id);
+            self.invalidate_harbor_sidebar();
+        }
+
         self.update_title();
         self.emit_window_event("window-focus-changed", None);
     }
