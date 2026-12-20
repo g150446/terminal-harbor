@@ -5,7 +5,7 @@
 
 use crate::harbor_mobile::{
     self, canonical_request, derive_device_key, hmac_value, sha256_hex, TailscaleNode,
-    TailscaleSnapshot, AUTH_VERSION, DEFAULT_PORT,
+    TailscaleSnapshot, AUTH_VERSION, DEFAULT_PORT, PAIRING_CLIENT_NONCE_LEN,
 };
 use crate::harbor_workspace::WorkspaceActivity;
 use crate::termwindow::TermWindowNotif;
@@ -29,6 +29,32 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 static POLLER_STARTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) struct PeerPairingRequest {
+    pub(crate) client_id: String,
+    pub(crate) client_nonce: [u8; PAIRING_CLIENT_NONCE_LEN],
+    pub(crate) body: Vec<u8>,
+}
+
+impl PeerPairingRequest {
+    pub(crate) fn new() -> anyhow::Result<Self> {
+        let client_id = Uuid::new_v4().to_string();
+        let mut client_nonce = [0; PAIRING_CLIENT_NONCE_LEN];
+        getrandom::fill(&mut client_nonce)
+            .map_err(|err| anyhow!("could not generate the pairing nonce: {err}"))?;
+        let body = serde_json::to_vec(&serde_json::json!({
+            "auth_version": AUTH_VERSION,
+            "client_id": client_id,
+            "client_nonce": URL_SAFE_NO_PAD.encode(client_nonce),
+            "device_name": harbor_mobile::device_name(),
+        }))?;
+        Ok(Self {
+            client_id,
+            client_nonce,
+            body,
+        })
+    }
+}
 
 lazy_static::lazy_static! {
     static ref INNER: Mutex<Inner> = Mutex::new(Inner::load());
@@ -600,14 +626,11 @@ pub fn pair_from_uri(raw: &str) -> anyhow::Result<()> {
 
 fn pair_from_uri_inner(raw: &str) -> anyhow::Result<()> {
     let payload = PairPayload::parse(raw)?;
-    let client_id = Uuid::new_v4().to_string();
-    let client_nonce = Uuid::new_v4().as_bytes().to_vec();
-    let body = serde_json::to_vec(&serde_json::json!({
-        "auth_version": AUTH_VERSION,
-        "client_id": client_id,
-        "client_nonce": URL_SAFE_NO_PAD.encode(&client_nonce),
-        "device_name": harbor_mobile::device_name(),
-    }))?;
+    let PeerPairingRequest {
+        client_id,
+        client_nonce,
+        body,
+    } = PeerPairingRequest::new()?;
     let key = derive_device_key(
         &payload.token,
         &payload.server_id,
@@ -858,21 +881,14 @@ fn fetch_server_id(base_url: &str) -> anyhow::Result<String> {
 /// unsigned; the token it mints is what both sides derive the device key from.
 fn pair_at_tailnet_endpoint(
     base_url: &str,
-    client_id: &str,
-    client_nonce: &[u8],
+    request: &PeerPairingRequest,
 ) -> anyhow::Result<(Vec<u8>, serde_json::Value)> {
     let server_id = fetch_server_id(base_url)?;
-    let body = serde_json::to_vec(&serde_json::json!({
-        "auth_version": AUTH_VERSION,
-        "client_id": client_id,
-        "client_nonce": URL_SAFE_NO_PAD.encode(client_nonce),
-        "device_name": harbor_mobile::device_name(),
-    }))?;
     let response = send_request(
         Method::POST,
         base_url,
         "/v1/pair/tailnet",
-        &body,
+        &request.body,
         None,
         None,
         PAIR_TIMEOUT,
@@ -891,7 +907,7 @@ fn pair_at_tailnet_endpoint(
         .get("tailnet_pair_token")
         .and_then(|value| value.as_str())
         .ok_or_else(|| anyhow!("pair response did not carry a token"))?;
-    let key = derive_device_key(token, &server_id, client_id, client_nonce);
+    let key = derive_device_key(token, &server_id, &request.client_id, &request.client_nonce);
     verify_response(&response, &key)?;
     Ok((key, json))
 }
@@ -914,13 +930,12 @@ fn pair_from_tailscale_id_inner(raw: &str) -> anyhow::Result<()> {
         anyhow!("Tailscale is not reachable from this machine, so no device id can resolve")
     })?;
     let endpoints = tailnet_endpoints_for_id(&needle, &snapshot)?;
-    let client_id = Uuid::new_v4().to_string();
-    let client_nonce = Uuid::new_v4().as_bytes().to_vec();
+    let request = PeerPairingRequest::new()?;
 
     let mut last_error = None;
     let mut connected = None;
     for endpoint in &endpoints {
-        match pair_at_tailnet_endpoint(&endpoint.url, &client_id, &client_nonce) {
+        match pair_at_tailnet_endpoint(&endpoint.url, &request) {
             Ok((key, json)) => {
                 connected = Some((endpoint.clone(), key, json));
                 break;
@@ -939,7 +954,7 @@ fn pair_from_tailscale_id_inner(raw: &str) -> anyhow::Result<()> {
     let response_client_id = json
         .get("client_id")
         .and_then(|value| value.as_str())
-        .unwrap_or(&client_id)
+        .unwrap_or(&request.client_id)
         .to_string();
     let mut persisted_endpoints = parse_endpoints(&json["endpoints"]);
     if persisted_endpoints.is_empty() {

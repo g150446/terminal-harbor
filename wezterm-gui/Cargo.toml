@@ -54,6 +54,7 @@ filedescriptor.workspace = true
 finl_unicode.workspace = true
 frecency.workspace = true
 futures.workspace = true
+getrandom.workspace = true
 hdrhistogram.workspace = true
 http_req.workspace = true
 image.workspace = true

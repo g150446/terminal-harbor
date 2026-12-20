@@ -61,6 +61,9 @@ carries no secret. The host accepts it only when all of these hold:
   with `tailscale whois --json` as the fallback when that document is
   unavailable in the GUI launch environment.
 
+On macOS, Harbor explicitly invokes Tailscale in CLI mode. If the standalone
+CLI launcher is absent, Harbor can use the executable inside `Tailscale.app`.
+
 The host then mints the one-time token itself, the way loopback pairing does,
 derives the device secret with the same HKDF as the pairing-code flow, signs
 the response, and stores a device record tagged with the peer's Tailscale node

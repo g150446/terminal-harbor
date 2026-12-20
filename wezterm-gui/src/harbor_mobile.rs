@@ -39,6 +39,7 @@ pub const DEFAULT_PORT: u16 = 7780;
 const PAIR_TOKEN_TTL: Duration = Duration::from_secs(5 * 60);
 const API_VERSION: &str = "1.12.0";
 pub(crate) const AUTH_VERSION: &str = "hmac-sha256-v1";
+pub(crate) const PAIRING_CLIENT_NONCE_LEN: usize = 32;
 const AUTH_CLOCK_SKEW_SECS: u64 = 5 * 60;
 const REPLAY_TTL_SECS: u64 = 10 * 60;
 const MAX_VOICE_TRANSCRIPT_CHARS: usize = 512;
@@ -268,6 +269,8 @@ fn tailscale_output(args: &[&str]) -> Option<Vec<u8>> {
             .env_remove("__CFBundleIdentifier")
             .env_remove("XPC_SERVICE_NAME")
             .env_remove("XPC_FLAGS")
+            // The bundled macOS executable also serves as the GUI entry point.
+            .env("TAILSCALE_BE_CLI", "1")
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -1586,7 +1589,7 @@ fn parse_minted_pair_request(
     let client_nonce = match URL_SAFE_NO_PAD
         .decode(parsed.client_nonce.as_bytes())
         .ok()
-        .filter(|value| value.len() == 32)
+        .filter(|value| value.len() == PAIRING_CLIENT_NONCE_LEN)
     {
         Some(value) => value,
         None => {
@@ -1824,7 +1827,7 @@ fn pair(raw_path: &str, headers: &HashMap<String, String>, body: &[u8]) -> HttpR
             .client_nonce
             .as_deref()
             .and_then(|value| URL_SAFE_NO_PAD.decode(value.as_bytes()).ok())
-            .filter(|value| value.len() == 32)
+            .filter(|value| value.len() == PAIRING_CLIENT_NONCE_LEN)
         {
             Some(value) => value,
             None => return signed_response(400, json_error("invalid client_nonce"), None),
@@ -3721,6 +3724,16 @@ mod tests {
             "client_nonce": URL_SAFE_NO_PAD.encode([7u8; 32]),
             "device_name": "Studio PC",
         })
+    }
+
+    #[test]
+    fn desktop_pairing_request_matches_the_host_contract() {
+        let outgoing = crate::harbor_peer::PeerPairingRequest::new().expect("desktop request");
+        let headers =
+            HashMap::from([("x-harbor-nonce".to_string(), "abcdefghijklmnop".to_string())]);
+        let incoming = parse_minted_pair_request(&headers, &outgoing.body).expect("valid request");
+        assert_eq!(incoming.client_id, outgoing.client_id);
+        assert_eq!(incoming.client_nonce, outgoing.client_nonce);
     }
 
     #[test]
