@@ -6,6 +6,60 @@
 
 ---
 
+## 2026-12-20 17:32 — リモートのTab補完とローカルタブへの復帰（GUI）
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `e89851138`（前回のペアリング修正と今回の変更を含む working tree、dirty あり） |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) |
+| ビルド日時 | 2026-12-20 17:31:50–17:32:14 JST |
+| `wezterm-gui`（配置後） | `b22e73156e2e9d97b6da8e673c712c0d2a4378407ba205f9c986e605df498b06` |
+| `wezterm`（配置後） | `de6812fe071325cc2e229f01b4514b9defda02ede655a4d1d746c5c8f84ecca2` |
+| `wezterm-mux-server`（配置後） | `8dbee0fd890cab28a35d1861ad2a5ce6f4ab78308b61419a84ea0e71fdd839be` |
+| `strip-ansi-escapes`（配置後） | `f8f689d4594623c60a15405963254646e7eb4159974a351691797010c61be5ac` |
+| 署名 | ad-hoc (`codesign --force --deep --sign -`)、ステージ先と配置後の `--verify --deep --strict` 双方合格 |
+| 配置日時 | 2026-12-20 17:32:55 JST |
+| 旧バンドル退避先 | `/private/tmp/terminal-harbor-remote-input.zEIZ4L/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+Tabの前に入力中の文字をリモートシェルへ送信する。ローカルタブまたはローカル
+ワークスペースを明示的に選ぶと、リモート表示を閉じる。保持再起動後に同じmux
+プロセスと11ペインが継続し、ローカルの `/v1/identity` はHTTP 200を返した。
+
+型チェック、再起動の単体テスト、GUIのHarborテスト156件、リリースビルドが通過した。
+既存のQR画像への書き込みを避けるためQRテスト1件を除外した。別のMacのzshで
+`cd` のパスがTabで補完されることと、選択済みのローカルタブおよびワークスペースを
+クリックすると元のシェルに戻ることを実機で確認した。
+
+---
+
+## 2026-12-20 16:48 — デスクトップ間ペアリングの要求を修正（GUI）
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `e89851138`（今回の変更を含む working tree、dirty あり） |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) |
+| ビルド日時 | 2026-12-20 16:47:09–16:47:50 JST |
+| `wezterm-gui`（配置後） | `23d9bead27d7d19173446645a7f12e358986fff72df07b90e41788be33d0e422` |
+| `wezterm`（配置後） | `de6812fe071325cc2e229f01b4514b9defda02ede655a4d1d746c5c8f84ecca2` |
+| `wezterm-mux-server`（配置後） | `8dbee0fd890cab28a35d1861ad2a5ce6f4ab78308b61419a84ea0e71fdd839be` |
+| `strip-ansi-escapes`（配置後） | `f8f689d4594623c60a15405963254646e7eb4159974a351691797010c61be5ac` |
+| 署名 | ad-hoc (`codesign --force --deep --sign -`)、ステージ先と配置後の `--verify --deep --strict` 双方合格 |
+| 配置日時 | 2026-12-20 16:48:42 JST |
+| 旧バンドル退避先 | `/private/tmp/terminal-harbor-nonce.ptmdsX/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+Tailscale名とペアリングURIの両方で、送信するnonceを受信側が要求する32バイトに揃えた。
+macOSアプリ内蔵のTailscale実行ファイルは明示的にCLIモードで起動する。
+保持再起動後に同じmuxプロセスと8ペインが継続し、ローカルの `/v1/identity` はHTTP 200を返した。
+
+型チェック、再起動の単体テスト、新しい要求の互換性テストを含むGUIのHarborテスト153件、
+リリースビルドが通過した。既存のQR画像への書き込みを避けるためQRテスト1件を除外した。
+実機では、CLI連携を有効にした別のMacへTailscale名でペアリングし、成功表示と相手の
+ワークスペースがサイドバーに出ることを確認した。
+
+---
+
 ## 2026-12-19 17:27 — Tailscaleペアリングの入力欄と結果表示（GUI）
 
 | 項目 | 値 |
