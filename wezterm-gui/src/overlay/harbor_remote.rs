@@ -82,11 +82,27 @@ fn handle_key(
     {
         return Ok(send_key("ctrl-c", status));
     }
-    if matches!(key, KeyCode::Tab) && modifiers.contains(Modifiers::SHIFT) {
-        return Ok(send_key("shift-tab", status));
-    }
     if matches!(key, KeyCode::Tab) {
-        return Ok(send_key("tab", status));
+        let key = if modifiers.contains(Modifiers::SHIFT) {
+            "shift-tab"
+        } else {
+            "tab"
+        };
+        let result = send_completion(
+            input,
+            |text| harbor_peer::send_instruction(server_id, workspace_id, text, false),
+            || harbor_peer::send_key(server_id, workspace_id, key),
+        );
+        return Ok(match result {
+            Ok(()) => {
+                status.clear();
+                KeyResult::Continue
+            }
+            Err(_) => {
+                *status = "Could not request remote completion".to_string();
+                KeyResult::Redraw
+            }
+        });
     }
     Ok(match key {
         KeyCode::Escape if input.is_empty() => KeyResult::Exit,
@@ -117,6 +133,19 @@ fn handle_key(
     })
 }
 
+fn send_completion(
+    input: &mut String,
+    send_text: impl FnOnce(&str) -> anyhow::Result<()>,
+    send_tab: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if !input.is_empty() {
+        // The remote shell must see the partial command before handling Tab.
+        send_text(input)?;
+        input.clear();
+    }
+    send_tab()
+}
+
 fn render(
     term: &mut TermWizTerminal,
     host_label: &str,
@@ -134,7 +163,7 @@ fn render(
             y: Position::Absolute(0),
         },
         Change::Text(format!("Remote: {host_label}\r\n")),
-        Change::Text("Esc closes. Enter sends. Empty Space / Shift+Tab / arrows / Ctrl-C go to the remote pane.\r\n\r\n".into()),
+        Change::Text("Esc closes. Enter sends. Tab completes in the remote pane.\r\n\r\n".into()),
     ];
     let header_rows = 4usize;
     let input_rows = 2usize;
@@ -168,4 +197,48 @@ fn render(
     term.render(&changes)?;
     term.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::send_completion;
+    use std::cell::RefCell;
+
+    #[test]
+    fn completion_sends_the_draft_before_tab_and_only_once() {
+        let events = RefCell::new(Vec::new());
+        let send_text = |text: &str| {
+            events.borrow_mut().push(text.to_owned());
+            Ok(())
+        };
+        let send_tab = || {
+            events.borrow_mut().push("tab".to_string());
+            Ok(())
+        };
+        let mut input = "cd 日本".to_string();
+        send_completion(&mut input, send_text, send_tab).unwrap();
+        send_completion(&mut input, send_text, send_tab).unwrap();
+        assert_eq!(events.into_inner(), ["cd 日本", "tab", "tab"]);
+        assert!(input.is_empty());
+    }
+
+    #[test]
+    fn completion_preserves_an_unsent_draft_when_text_delivery_fails() {
+        let mut input = "cd Dir".to_string();
+        let result = send_completion(
+            &mut input,
+            |_| anyhow::bail!("text delivery failed"),
+            || panic!("Tab must wait for text delivery"),
+        );
+        assert!(result.is_err());
+        assert_eq!(input, "cd Dir");
+    }
+
+    #[test]
+    fn completion_does_not_resend_delivered_text_when_tab_fails() {
+        let mut input = "cd Dir".to_string();
+        let result = send_completion(&mut input, |_| Ok(()), || anyhow::bail!("Tab failed"));
+        assert!(result.is_err());
+        assert!(input.is_empty());
+    }
 }

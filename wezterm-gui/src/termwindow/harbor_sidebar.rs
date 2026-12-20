@@ -612,6 +612,10 @@ impl crate::TermWindow {
         &mut self,
         workspace: harbor_workspace::HarborWorkspace,
     ) -> anyhow::Result<()> {
+        if let Some(tab) = Mux::get().get_active_tab_for_window(self.mux_window_id) {
+            self.close_harbor_remote_overlay(tab.tab_id());
+            self.update_title();
+        }
         if !Mux::get()
             .iter_windows_in_workspace(&workspace.mux_workspace)
             .is_empty()
@@ -652,6 +656,7 @@ impl crate::TermWindow {
             crate::overlay::harbor_remote::show(term, server_id, workspace_id, host_label)
         });
         self.assign_overlay(tab.tab_id(), overlay);
+        self.tab_state(tab.tab_id()).harbor_remote_overlay = true;
         promise::spawn::spawn(future).detach();
     }
 }

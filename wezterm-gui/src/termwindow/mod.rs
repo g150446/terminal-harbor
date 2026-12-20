@@ -354,6 +354,7 @@ pub struct TabState {
     /// tab.  We'll also route input to it.
     pub overlay: Option<OverlayState>,
     harbor_pairing_overlay: bool,
+    harbor_remote_overlay: bool,
 }
 
 /// Manages the state/queue of lua based event handlers.
@@ -2299,10 +2300,16 @@ impl TermWindow {
             tab_idx as usize
         };
 
-        if tab_idx < max {
+        if let Some(target_tab_id) = window.get_by_idx(tab_idx).map(|tab| tab.tab_id()) {
+            let previous_tab_id = window.get_active().map(|tab| tab.tab_id());
             window.save_and_then_set_active(tab_idx);
 
             drop(window);
+
+            if let Some(previous_tab_id) = previous_tab_id.filter(|id| *id != target_tab_id) {
+                self.close_harbor_remote_overlay(previous_tab_id);
+            }
+            self.close_harbor_remote_overlay(target_tab_id);
 
             if let Some(pane) = self.get_active_pane_or_overlay() {
                 pane.focus_changed(true);
@@ -3755,12 +3762,23 @@ impl TermWindow {
                 return;
             }
         }
-        if let Some(overlay) = self.tab_state(tab_id).overlay.take() {
+        let overlay = {
+            let mut state = self.tab_state(tab_id);
+            state.harbor_pairing_overlay = false;
+            state.harbor_remote_overlay = false;
+            state.overlay.take()
+        };
+        if let Some(overlay) = overlay {
             Mux::get().remove_pane(overlay.pane.pane_id());
         }
-        self.tab_state(tab_id).harbor_pairing_overlay = false;
         if let Some(window) = self.window.as_ref() {
             window.invalidate();
+        }
+    }
+
+    fn close_harbor_remote_overlay(&mut self, tab_id: TabId) {
+        if self.tab_state(tab_id).harbor_remote_overlay {
+            self.cancel_overlay_for_tab(tab_id, None);
         }
     }
 

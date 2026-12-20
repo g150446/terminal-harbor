@@ -112,10 +112,15 @@ field (falling back to `name`). Clicking it:
 3. Sends typed lines with `POST /instruction` and allowlisted keys with
    `POST /key`
 
-The overlay is not a native remote pane. Space, Tab, Shift+Tab, arrows, Escape,
-and Ctrl-C are forwarded as keys; other typing goes through the instruction line.
-Esc on an empty line closes the overlay. **Pairing ▸ Unpair <host>** removes
-only the local credential; it does not change the host machine.
+The overlay holds typed text in an instruction line. Enter sends and submits
+it. Tab and Shift+Tab first send any typed text without submitting it, then
+send the key to the remote pane for completion. The resulting command line
+appears in the screen mirror. Up, Down, Ctrl-C, and Space on an empty
+instruction line also go directly to the remote pane.
+
+Esc on an empty instruction line or selecting a local tab or workspace closes
+the remote view. Text still in the local instruction line is discarded when
+the view closes. **Pairing ▸ Unpair <host>** removes the local credential.
 
 ## Code ownership
 
@@ -134,6 +139,9 @@ only the local credential; it does not change the host machine.
 
 - Pair while both machines are on Tailscale and not the same LAN, then open a
   remote workspace and send Enter.
+- In a remote shell, type a partial `cd` path, press Tab, and check the mirrored
+  completion before pressing Enter. Click the currently selected local tab
+  and verify that its terminal is visible again.
 - Confirm a Tailscale-only failure offers **Use Local Network for <host>** in
   the Pairing menu before LAN is used.
 - With **Tailscale Auto-Pair** off, **Pair Another Harbor via Tailscale** fails and
