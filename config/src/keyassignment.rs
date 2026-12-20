@@ -617,6 +617,8 @@ pub enum KeyAssignment {
     /// Pair another Harbor using a Tailscale device id (or pair URI) on the
     /// clipboard.
     HarborPairPeerTailscaleFromClipboard,
+    /// Open the Tailscale pairing prompt.
+    HarborPairPeerTailscale,
     HarborToggleTailnetPair,
     /// Forget the paired Harbor with this server id.
     HarborUnpairPeer(String),

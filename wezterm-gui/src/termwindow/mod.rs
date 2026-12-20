@@ -353,6 +353,7 @@ pub struct TabState {
     /// contents, we're overlaying a little internal application
     /// tab.  We'll also route input to it.
     pub overlay: Option<OverlayState>,
+    harbor_pairing_overlay: bool,
 }
 
 /// Manages the state/queue of lua based event handlers.
@@ -3161,6 +3162,7 @@ impl TermWindow {
             | HarborCopyMobilePairUri
             | HarborPairPeerFromClipboard
             | HarborPairPeerTailscaleFromClipboard
+            | HarborPairPeerTailscale
             | HarborToggleTailnetPair
             | HarborUnpairPeer(_)
             | HarborConfirmLanFallback(_) => {
@@ -3756,6 +3758,7 @@ impl TermWindow {
         if let Some(overlay) = self.tab_state(tab_id).overlay.take() {
             Mux::get().remove_pane(overlay.pane.pane_id());
         }
+        self.tab_state(tab_id).harbor_pairing_overlay = false;
         if let Some(window) = self.window.as_ref() {
             window.invalidate();
         }

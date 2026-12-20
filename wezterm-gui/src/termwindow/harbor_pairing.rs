@@ -1,7 +1,8 @@
-//! Pairing actions behind the Pairing menu. They used to be sidebar rows; the
-//! menu has no room for status text, so outcomes are reported as toasts.
+//! Pairing actions behind the Pairing menu.
 
+use crate::overlay::{harbor_pairing, start_overlay};
 use config::keyassignment::KeyAssignment;
+use mux::Mux;
 use wezterm_toast_notification::persistent_toast_notification;
 use window::WindowOps;
 
@@ -23,14 +24,11 @@ impl crate::TermWindow {
             KeyAssignment::HarborPairPeerFromClipboard => {
                 self.harbor_pair_with_clipboard(crate::harbor_peer::pair_from_uri, "pair URI")
             }
-            KeyAssignment::HarborPairPeerTailscaleFromClipboard => {
-                // A pair URI is still accepted here, so either menu item works
-                // with either clipboard content.
-                self.harbor_pair_with_clipboard(
-                    crate::harbor_peer::pair_from_text,
-                    "Tailscale device id",
-                )
-            }
+            KeyAssignment::HarborPairPeerTailscaleFromClipboard => self.harbor_pair_with_clipboard(
+                crate::harbor_peer::pair_from_text,
+                "Tailscale device id",
+            ),
+            KeyAssignment::HarborPairPeerTailscale => self.harbor_show_tailscale_pairing(),
             KeyAssignment::HarborToggleTailnetPair => {
                 crate::harbor_mobile::toggle_tailnet_pairing();
                 crate::commands::CommandDef::recreate_menubar(&config::configuration());
@@ -44,6 +42,21 @@ impl crate::TermWindow {
             _ => return false,
         }
         true
+    }
+
+    fn harbor_show_tailscale_pairing(&mut self) {
+        let Some(tab) = Mux::get().get_active_tab_for_window(self.mux_window_id) else {
+            return;
+        };
+        let tab_id = tab.tab_id();
+        if self.window.is_none() || self.tab_state(tab_id).harbor_pairing_overlay {
+            return;
+        }
+
+        let (overlay, future) = start_overlay(self, &tab, |_, term| harbor_pairing::show(term));
+        self.assign_overlay(tab_id, overlay);
+        self.tab_state(tab_id).harbor_pairing_overlay = true;
+        promise::spawn::spawn(future).detach();
     }
 
     fn harbor_offer_mobile_pairing(&mut self, fresh: bool) {

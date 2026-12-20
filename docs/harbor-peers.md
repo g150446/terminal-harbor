@@ -18,9 +18,9 @@ a Tailscale device id when the target opts in to no-code pairing.
 
 Every pairing control lives in the **Pairing** menu of the menubar (and the
 command palette); the sidebar keeps only the paired hosts and their remote
-workspace rows. A menu has no room for status text, so the outcome of a pairing
-attempt is reported as a notification carrying only the generic status from
-`pair_status()` — never the clipboard content, an address, or a token.
+workspace rows. Clipboard-only pairing reports a generic result in a system
+notification. The Tailscale prompt shows its progress and result directly in
+Terminal Harbor.
 
 The URI `host=` field is a LAN address. Typed `endpoint=` values also list
 Tailscale HTTPS, Tailscale direct (`http://<magicdns-or-ip>:7780`), and LAN.
@@ -38,11 +38,15 @@ user, the code can be skipped.
    persists as `allow_tailnet_pairing` in `settings-v1.json` (the file keeps its
    name while the stored `schema_version` moves to 2, and version 1 files still
    load with the switch off).
-2. On the controlling machine, copy the peer's MagicDNS name
-   (`pc-office.tailnet-abc123.ts.net`; its Tailscale machine name or one of its
-   tailnet addresses also resolve) and choose **Pairing ▸ Pair Another Harbor
-   via Tailscale (Device ID on Clipboard)**. A `harbor://pair` URI on the
-   clipboard still works from this item.
+2. On the controlling machine, choose **Pairing ▸ Pair Another Harbor via
+   Tailscale…**. Type or paste the peer's MagicDNS name
+   (`pc-office.tailnet-abc123.ts.net`), Tailscale machine name, or tailnet
+   IP address. You can also paste a `harbor://pair` URI, which is masked in
+   the prompt.
+3. Press Enter to pair or Esc to cancel before submitting. The prompt shows
+   progress and the result, even when system notifications are disabled. If
+   pairing fails, correct the address or check **Tailscale Auto-Pair** on the
+   other Harbor and try again in the same prompt.
 
 The client resolves the id from its own `tailscale status --json` and posts
 `/v1/pair/tailnet` to port 7780 on each address of that node. The request
@@ -117,7 +121,8 @@ only the local credential; it does not change the host machine.
 | `wezterm-gui/src/harbor_peer.rs` | HMAC HTTP client, clipboard pairing, Tailscale device-id resolution, endpoint order, `paired-desktops.json` |
 | `wezterm-gui/src/overlay/harbor_remote.rs` | Screen overlay; forwards Space, Tab, Shift+Tab, arrows, Escape, Ctrl-C |
 | `wezterm-gui/src/termwindow/harbor_sidebar.rs` | Remote host heading, its error and LAN hint, remote workspace rows |
-| `wezterm-gui/src/termwindow/harbor_pairing.rs` | Pairing menu actions: clipboard pairing, Tailscale auto-pair toggle, unpair, LAN confirmation, notifications |
+| `wezterm-gui/src/termwindow/harbor_pairing.rs` | Pairing menu actions: pairing prompt, clipboard pairing, Tailscale auto-pair toggle, unpair, LAN confirmation |
+| `wezterm-gui/src/overlay/harbor_pairing.rs` | Tailscale device prompt, progress, and result |
 | `wezterm-gui/src/commands.rs` | Pairing menu items, including the per-host items |
 | `wezterm-gui/src/harbor_mobile.rs` | Host-side `/key` allowlist, additive workspace `directory`, Tailscale status parsing, `/v1/pair/tailnet` |
 | `wezterm-gui/src/harbor_settings.rs` | `allow_tailnet_pairing` opt-in (schema v2) |
