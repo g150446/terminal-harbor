@@ -47,6 +47,8 @@ mod harbor_plan;
 mod harbor_restart;
 mod harbor_settings;
 mod harbor_transcript;
+#[cfg(target_os = "macos")]
+mod harbor_work;
 mod harbor_workspace;
 mod inputmap;
 mod overlay;
@@ -432,6 +434,10 @@ async fn async_run_terminal_gui(
     should_publish: bool,
 ) -> anyhow::Result<()> {
     crate::harbor_restart::start_control_server(&crate::termwindow::get_window_class())?;
+    #[cfg(target_os = "macos")]
+    if let Err(err) = crate::harbor_work::start(&crate::termwindow::get_window_class()) {
+        log::warn!("Could not start the local Harbor work socket: {}", err);
+    }
     let unix_socket_path =
         config::RUNTIME_DIR.join(format!("gui-sock-{}", unsafe { libc::getpid() }));
     std::env::set_var("WEZTERM_UNIX_SOCKET", unix_socket_path.clone());

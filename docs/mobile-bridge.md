@@ -91,7 +91,9 @@ row/column decimation, so phone cameras fail to scan it. Always render with
 
 ## Endpoints
 
-Full contract: `openapi/harbor-mobile.yaml` in the mobile repo.
+Full mobile contract: `openapi/harbor-mobile.yaml` in the mobile repo. The
+desktop-only `POST /v1/desktop/work` route is documented in
+[Remote project work](harbor-work.md#transport-and-rollout).
 
 | Method | Path | Notes |
 |---|---|---|

@@ -199,7 +199,7 @@ fn endpoint(kind: &'static str, url: String) -> Endpoint {
     Endpoint { kind, url }
 }
 
-fn is_tailscale_ipv4(ip: std::net::Ipv4Addr) -> bool {
+pub(crate) fn is_tailscale_ipv4(ip: std::net::Ipv4Addr) -> bool {
     let octets = ip.octets();
     octets[0] == 100 && (64..=127).contains(&octets[1])
 }
@@ -1008,6 +1008,16 @@ fn handle_client(mut stream: TcpStream) -> anyhow::Result<()> {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    if path == wezterm_gui_subcommands::harbor_work::ROUTE
+        && content_length > wezterm_gui_subcommands::harbor_work::MAX_FRAME
+    {
+        return write_response(
+            &mut stream,
+            signed_response(400, json_error("work request too large"), None),
+        );
+    }
+
     let header_end = req_text.find("\r\n\r\n").map(|i| i + 4).unwrap_or(n);
     let mut body = Vec::new();
     if header_end < n {
@@ -1182,6 +1192,25 @@ fn dispatch(
     };
 
     let finish = |status, body| signed_response(status, body, response_auth.clone());
+    #[cfg(target_os = "macos")]
+    if method == "POST" && path == wezterm_gui_subcommands::harbor_work::ROUTE {
+        use wezterm_gui_subcommands::harbor_work::Reply;
+        let reply = if !matches!(&auth, RequestAuth::Hmac { .. }) || !is_tailscale_addr(peer) {
+            Reply::error(
+                "forbidden",
+                "Harbor work requires a paired Tailscale desktop.",
+            )
+        } else {
+            match serde_json::from_slice(body) {
+                Ok(call) => crate::harbor_work::dispatch(&client_id, call),
+                Err(_) => Reply::error("invalid_request", "Invalid Harbor work request."),
+            }
+        };
+        return finish(
+            200,
+            serde_json::to_string(&reply).expect("serializable work reply"),
+        );
+    }
     let workspace_error = |err: anyhow::Error| {
         let message = format!("{err:#}");
         let status = if message.contains("last tab") {
@@ -1530,6 +1559,18 @@ fn dispatch(
         return finish(405, json_error("method not allowed"));
     }
     finish(404, json_error("not found"))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn work_incoming_peers() -> serde_json::Value {
+    let inner = INNER.lock();
+    let peers: Vec<_> = inner
+        .devices
+        .values()
+        .filter(|device| device.auth_version == 2)
+        .map(|device| serde_json::json!({ "client_id": device.client_id, "name": device.name }))
+        .collect();
+    serde_json::json!({ "peers": peers })
 }
 
 pub(crate) fn derive_device_key(

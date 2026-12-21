@@ -21,6 +21,7 @@ mod asciicast;
 mod cli;
 mod harbor_agent_hooks;
 mod harbor_restart;
+mod harbor_work;
 
 //    let message = "; ❤ 😍🤢\n\x1b[91;mw00t\n\x1b[37;104;m bleet\x1b[0;m.";
 
@@ -143,6 +144,18 @@ enum SubCommand {
         about = "Register the agent session running in this pane (for agent hooks)"
     )]
     AgentSession(harbor_agent_hooks::AgentSessionCommand),
+
+    #[command(
+        name = "harbor-mcp",
+        about = "Serve paired Harbor work tools over stdio"
+    )]
+    HarborMcp(harbor_work::McpCommand),
+
+    #[command(
+        name = "harbor-work",
+        about = "Manage remote work requests on this Harbor"
+    )]
+    HarborWork(harbor_work::AdminCommand),
 
     #[command(name = "restart", about = "Restart Terminal Harbor")]
     Restart(harbor_restart::RestartCommand),
@@ -862,6 +875,8 @@ fn run() -> anyhow::Result<()> {
         SubCommand::SetCwd(cmd) => cmd.run(),
         SubCommand::Workspace(cmd) => cmd.run(),
         SubCommand::AgentSession(cmd) => cmd.run(),
+        SubCommand::HarborMcp(cmd) => cmd.run(),
+        SubCommand::HarborWork(cmd) => cmd.run(),
         SubCommand::Restart(cmd) => {
             init_config(&opts)?;
             cmd.run()

@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub mod harbor_agent_session;
+pub mod harbor_work;
 
 pub const DEFAULT_WINDOW_CLASS: &str = "org.wezfurlong.wezterm";
 pub const HARBOR_PERSISTENT_DOMAIN: &str = "terminal-harbor";

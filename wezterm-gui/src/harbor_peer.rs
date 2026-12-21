@@ -1289,6 +1289,57 @@ fn call_workspace(server_id: &str, path: &str, body: &[u8], method: Method) -> a
     require_ok(&response, "Request")
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn call_work(
+    server_id: &str,
+    call: &wezterm_gui_subcommands::harbor_work::Call,
+) -> anyhow::Result<wezterm_gui_subcommands::harbor_work::Reply> {
+    use wezterm_gui_subcommands::harbor_work::{Reply, MAX_FRAME, ROUTE};
+    let peer = INNER
+        .lock()
+        .peers
+        .get(server_id)
+        .map(|peer| peer.persisted.clone())
+        .context("Unknown paired desktop")?;
+    let direct = peer.endpoints.iter().filter(|endpoint| {
+        if endpoint.kind != "tailscale_direct" {
+            return false;
+        }
+        let Ok(url) = url::Url::parse(&endpoint.url) else { return false };
+        url.scheme() == "http"
+            && matches!(url.host(), Some(url::Host::Ipv4(ip)) if harbor_mobile::is_tailscale_ipv4(ip))
+    });
+    let endpoint = direct
+        .clone()
+        .find(|endpoint| Some(&endpoint.url) == peer.last_successful_url.as_ref())
+        .or_else(|| direct.into_iter().next())
+        .context("This peer has no direct Tailscale endpoint")?;
+    let body = serde_json::to_vec(call)?;
+    anyhow::ensure!(body.len() <= MAX_FRAME, "Harbor work request is too large");
+    let secret = decode_secret(&peer)?;
+    let response = signed_request(
+        Method::POST,
+        &endpoint.url,
+        ROUTE,
+        &body,
+        &secret,
+        Some(&secret),
+        Some(&peer.client_id),
+        Duration::from_secs(12),
+    )?;
+    if response.status == 404 {
+        return Ok(Reply::error(
+            "unsupported_peer",
+            "Update Terminal Harbor on the paired desktop.",
+        ));
+    }
+    anyhow::ensure!(
+        response.body.len() <= MAX_FRAME,
+        "Harbor work response is too large"
+    );
+    Ok(serde_json::from_slice(&response.body)?)
+}
+
 /// Shared with tests that should not log or persist secrets.
 #[cfg(test)]
 pub fn endpoint_order_for_tests(endpoints: &[PeerEndpoint], last: Option<&str>) -> Vec<String> {

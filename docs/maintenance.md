@@ -26,6 +26,7 @@ GUIが制御ソケットをbindする前に親ディレクトリを作成しま�
 | `terminal-harbor-mux.sock` | GUIと永続mux間のUnixソケット |
 | `terminal-harbor-mux.pid` | 永続muxのPIDとロック |
 | `terminal-harbor-control-<window-class>.sock` | 再起動制御ソケット（モード `0600`） |
+| `terminal-harbor-control-<window-class>.work` | 同じユーザーに限るMCP・作業要求管理ソケット（モード `0600`） |
 | `log` | muxの標準出力・標準エラーの既定ログ |
 
 PIDファイルの内容を使ってプロセスを終了するコードは、対象の実行ファイル名が
@@ -136,6 +137,9 @@ cargo +stable build --release \
 実行中バンドルへのファイル単位のコピーや、debug/releaseバイナリの混在は避けます。
 アプリを置き換えただけでは実行中プロセスは更新されません。bridgeだけの変更なら
 保持再起動で反映でき、Mac本体の再起動は不要です。
+
+ペアリング済みMacの作業ツリーをCodexに許可する手順と、承認待ちの実行要求の扱いは
+[Harbor remote project work](harbor-work.md) を参照してください。
 
 ## モバイルbridgeの運用
 

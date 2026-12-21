@@ -1111,3 +1111,67 @@ mux serverは変更していないため、配置後はセッションを維持�
 再起動後の実機確認では、全workspaceに`lines=500`を要求し、最大500行の本文とcolor
 runsを取得できた。500行より古いscrollbackが残るworkspaceは`truncated: true`、全履歴が
 収まるworkspaceは`false`を返した。端末本文とworkspace識別子は検証ログへ出力していない。
+
+## 2026-12-21 19:09 — Harbor MCP remote project work
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `fa86b5308` + リモート作業機能の未コミット差分 |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) / cargo 1.97.1 (c980f4866 2026-06-30) |
+| ビルド日時 | 2026-12-21 19:08 JST |
+| `wezterm-gui` | `f545fcae5b070e2a1afa4271e61781699f8264acde0469caaf8691266bb6bc6a` |
+| `wezterm` | `2dd48f66329c5a79ace6514b79ed9e52c40806cf503bc2e384645b1500964c1c` |
+| `wezterm-mux-server` | `ddc2ebd5d0e9923962ea9938cd3aedb72d6c34b621aad40aef3e5ec5c1e58d2e` |
+| `strip-ansi-escapes` | `588b153ee1dc6c77cb999b3b6635da5eab4a743fdc27adcf28e1119cfe21e291` |
+| 署名 | ad-hoc、`--verify --deep --strict` 合格 |
+| 配置日時 | 2026-12-21 19:09:55 JST |
+| 旧バンドル退避先 | `/private/tmp/terminal-harbor-work.r39HIi/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+このMacでGUIの再起動後にmuxのPIDとペイン一覧の維持を確認した。
+バンドル内のCLIでMCP初期化、ツール一覧、および既存のデスクトップペアを取得した。
+プロジェクト単位の設定と運用手順は [Harbor remote project work](harbor-work.md) を参照。
+macstudioにも同じバンドルを21:47 JSTに配置し、旧バンドルは
+`/private/tmp/terminal-harbor-work.5Qpoen/Terminal Harbor.app` に退避した。
+隔離したGit作業ツリーで一覧、検索、読み取り、版指定の編集、古い版での編集拒否、
+許可範囲外の拒否、および承認済みコマンドの出力取得を確認した。
+
+## 2026-12-21 21:56 — Codex App Server WebSocket transport
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `fa86b5308` + リモート作業機能の未コミット差分 |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) / cargo 1.97.1 (c980f4866 2026-06-30) |
+| ビルド日時 | 2026-12-21 21:55:28 JST |
+| `wezterm-gui` | `2028f8cab1c0f92d15ae88f9db0f4aa1dcd50c9192cecfb3a0c34ebfad415165` |
+| `wezterm` | `64aa031191604ee1bd0221cb661218999abf020334ba36fe3fed7cf6c7de21eb` |
+| `wezterm-mux-server` | `66fee708d8e19052ab12966bc78d6e4e1da756345438e8fd713f70b1b6fa2da1` |
+| `strip-ansi-escapes` | `6e1f47442bae136ed7411bbfacfcfa4370da30c397859d6204cee763a2fa24da` |
+| 署名 | ad-hoc、両Macで `--verify --deep --strict` 合格 |
+| 配置日時 | このMac 21:56:35 JST、macstudio 21:57:06 JST |
+| 旧バンドル退避先 | このMac `/private/tmp/terminal-harbor-work.1SwkIy/Terminal Harbor.app`、macstudio `/private/tmp/terminal-harbor-work.Di7Nzy/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+App Serverへの接続をUnixソケット上のWebSocketに変更した。
+macstudioではCodexが生成したソケットの実体を設定して委任の応答を確認した。
+
+## 2026-12-21 22:04 — Codex socket alias and cancellation
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `fa86b5308` + リモート作業機能の未コミット差分 |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) / cargo 1.97.1 (c980f4866 2026-06-30) |
+| ビルド日時 | 2026-12-21 22:03:32 JST |
+| `wezterm-gui` | `d04ec5b64de452d74683ec0fb3f422a900a307cb57ba15eaa5784ef1538ff3eb` |
+| `wezterm` | `64aa031191604ee1bd0221cb661218999abf020334ba36fe3fed7cf6c7de21eb` |
+| `wezterm-mux-server` | `66fee708d8e19052ab12966bc78d6e4e1da756345438e8fd713f70b1b6fa2da1` |
+| `strip-ansi-escapes` | `6e1f47442bae136ed7411bbfacfcfa4370da30c397859d6204cee763a2fa24da` |
+| 署名 | ad-hoc、両Macで `--verify --deep --strict` 合格 |
+| 配置日時 | このMac 22:04:16 JST、macstudio 22:04:59 JST |
+| 旧バンドル退避先 | このMac `/private/tmp/terminal-harbor-work.0mAZxQ/Terminal Harbor.app`、macstudio `/private/tmp/terminal-harbor-work.AL5yrm/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+両MacでmuxのPIDと既存ペインの維持を確認した。
+macstudioではCodexが生成した通常のソケットパスで委任を2回実行した。
+同一スレッドの再利用、同じ要求IDを再送したときの再実行防止、キャンセルを確認した。
+検証完了後に検証用のプロジェクト許可を解除し、専用App Serverと検証用ワークスペースを終了した。

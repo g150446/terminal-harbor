@@ -6403,6 +6403,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "tungstenite"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8628dcc84e5a09eb3d8423d6cb682965dea9133204e8fb3efee74c2a0c259442"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.9.4",
+ "sha1",
+ "thiserror 2.0.18",
+ "utf-8",
+]
+
+[[package]]
 name = "typeid"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6529,6 +6546,12 @@ dependencies = [
  "url",
  "wezterm-dynamic",
 ]
+
+[[package]]
+name = "utf-8"
+version = "0.7.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
 
 [[package]]
 name = "utf8_iter"
@@ -7191,6 +7214,7 @@ dependencies = [
  "ratelim",
  "rayon",
  "regex",
+ "rustix 1.1.4",
  "serde",
  "serde_json",
  "sha2",
@@ -7205,6 +7229,7 @@ dependencies = [
  "textwrap",
  "thiserror 1.0.69",
  "tiny-skia",
+ "tungstenite",
  "umask",
  "unicode-normalization",
  "unicode-segmentation",

@@ -120,6 +120,12 @@ wgpu.workspace = true
 window-funcs.workspace = true
 window.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+
 [target.'cfg(windows)'.dependencies]
 shared_library.workspace = true
 winapi = { workspace=true, features = [

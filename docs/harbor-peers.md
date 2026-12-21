@@ -122,6 +122,12 @@ Esc on an empty instruction line or selecting a local tab or workspace closes
 the remote view. Text still in the local instruction line is discarded when
 the view closes. **Pairing ▸ Unpair <host>** removes the local credential.
 
+## Direct project work and Codex delegation
+
+Paired Mac desktops can optionally grant scoped project access for Codex. See
+[Remote project work](harbor-work.md) for setup, host approvals, and the local
+stdio MCP server.
+
 ## Code ownership
 
 | File | Responsibility |
