@@ -220,6 +220,12 @@ every paint frame; the cached layout is intentional.
 
 ## Scrolling
 
+**＋ New workspace**, ⌘N and the New Workspace menu action target the
+active tab. While its remote overlay is open, the button shows the peer
+name on a second line and creates in that computer’s home directory.
+Closing the overlay or selecting a local tab restores local creation.
+A peer’s highlighted row alone does not change the target.
+
 The heading and **＋ New workspace** stay pinned at the top; every row below
 them (peer rows and workspace rows) is the scrolling body. The mouse wheel or
 trackpad over the sidebar scrolls the body one whole row per line of wheel

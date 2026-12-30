@@ -10,9 +10,15 @@ pub fn show(
     server_id: String,
     workspace_id: String,
     host_label: String,
+    activate: bool,
+    errors: std::sync::mpsc::Receiver<&'static str>,
 ) -> anyhow::Result<()> {
     term.no_grab_mouse_in_raw_mode();
-    let _ = harbor_peer::activate_workspace(&server_id, &workspace_id);
+    // Creation already queues activation on the host. A second activation can spawn two tabs.
+    if activate {
+        let _ = harbor_peer::activate_workspace(&server_id, &workspace_id);
+    }
+    let mut creation_error = None;
     let mut input = String::new();
     let mut screen = String::new();
     let mut status = String::new();
@@ -31,9 +37,19 @@ pub fn show(
             }
             last_fetch = Instant::now();
         }
-        render(&mut term, &host_label, &screen, &input, &status)?;
+        if let Ok(message) = errors.try_recv() {
+            creation_error = Some(message);
+        }
+        render(
+            &mut term,
+            &host_label,
+            &screen,
+            &input,
+            creation_error.unwrap_or(&status),
+        )?;
         match term.poll_input(Some(Duration::from_millis(200))) {
             Ok(Some(InputEvent::Key(KeyEvent { key, modifiers }))) => {
+                creation_error = None;
                 match handle_key(
                     &server_id,
                     &workspace_id,

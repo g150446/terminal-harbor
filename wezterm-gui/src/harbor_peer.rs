@@ -1125,7 +1125,7 @@ fn connect_peer(peer: &mut LivePeer) -> anyhow::Result<String> {
     Err(last_error.unwrap_or_else(|| anyhow!("Host is unavailable")))
 }
 
-fn refresh_peer(server_id: &str) {
+pub(crate) fn refresh_peer(server_id: &str) {
     let persisted = {
         let inner = INNER.lock();
         match inner.peers.get(server_id) {
@@ -1289,6 +1289,18 @@ pub fn fetch_screen(server_id: &str, workspace_id: &str, lines: u32) -> anyhow::
 }
 
 fn call_workspace(server_id: &str, path: &str, body: &[u8], method: Method) -> anyhow::Result<()> {
+    require_ok(
+        &workspace_request(server_id, path, body, method)?,
+        "Request",
+    )
+}
+
+fn workspace_request(
+    server_id: &str,
+    path: &str,
+    body: &[u8],
+    method: Method,
+) -> anyhow::Result<SignedResponse> {
     let peer = {
         let inner = INNER.lock();
         inner
@@ -1299,7 +1311,7 @@ fn call_workspace(server_id: &str, path: &str, body: &[u8], method: Method) -> a
     };
     let base = active_base_url(&peer)?;
     let secret = decode_secret(&peer)?;
-    let response = signed_request(
+    signed_request(
         method,
         &base,
         path,
@@ -1308,8 +1320,33 @@ fn call_workspace(server_id: &str, path: &str, body: &[u8], method: Method) -> a
         None,
         Some(&peer.client_id),
         REQUEST_TIMEOUT,
-    )?;
-    require_ok(&response, "Request")
+    )
+}
+
+const CREATE_UNCERTAIN: &str = "Creation unconfirmed. Check remote workspaces before retrying.";
+
+fn created_workspace_id(status: u16, body: &[u8]) -> Result<String, &'static str> {
+    match status {
+        201 => parse_json_map(body)
+            .ok()
+            .and_then(|json| Uuid::parse_str(json["id"].as_str()?).ok())
+            .map(|id| id.to_string())
+            .ok_or(CREATE_UNCERTAIN),
+        400 => Err("Check remote home or update remote Harbor to 1.13+."),
+        _ => Err("Remote Harbor rejected workspace creation."),
+    }
+}
+
+pub(crate) fn create_home_workspace(server_id: &str) -> Result<String, &'static str> {
+    // Never retry this POST: a lost reply may follow a successful creation.
+    let reply = workspace_request(
+        server_id,
+        "/v1/workspaces",
+        br#"{"root":"~"}"#,
+        Method::POST,
+    )
+    .map_err(|_| CREATE_UNCERTAIN)?;
+    created_workspace_id(reply.status, &reply.body)
 }
 
 #[cfg(target_os = "macos")]
@@ -1375,6 +1412,21 @@ pub fn endpoint_order_for_tests(endpoints: &[PeerEndpoint], last: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_follow_a_created_workspace_with_a_valid_id() {
+        let id = Uuid::new_v4().to_string();
+        let body = serde_json::to_vec(&serde_json::json!({"id":id})).unwrap();
+        assert_eq!(created_workspace_id(201, &body).unwrap(), id);
+        assert_eq!(
+            created_workspace_id(201, br#"{"id":"../other"}"#),
+            Err(CREATE_UNCERTAIN)
+        );
+        assert!(created_workspace_id(400, &body)
+            .unwrap_err()
+            .contains("update"));
+        assert!(created_workspace_id(200, &body).is_err());
+    }
 
     #[test]
     fn pair_uri_parses_typed_endpoints_and_rejects_non_pair_text() {

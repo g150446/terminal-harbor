@@ -103,7 +103,7 @@ desktop-only `POST /v1/desktop/work` route is documented in
 | GET | `/v1/identity` | Stable server identity; signed for authenticated clients |
 | GET | `/v1/session` | Connection check plus desktop identity metadata |
 | GET | `/v1/workspaces` | Workspace list with activity state |
-| POST | `/v1/workspaces` | Create and activate a workspace; optional body field `root` is an absolute desktop directory |
+| POST | `/v1/workspaces` | Create and activate a workspace; optional `root` is an absolute desktop directory or `~` |
 | DELETE | `/v1/workspaces/{id}` | Confirmed close of the workspace and all tabs/panes |
 | GET | `/v1/workspaces/{id}/tabs` | List tabs, active state, and pane count |
 | POST | `/v1/workspaces/{id}/tabs` | Queue creation and activation of a tab |
@@ -119,9 +119,12 @@ desktop-only `POST /v1/desktop/work` route is documented in
 | GET | `/v1/workspaces/{id}/speech/hints` | Up to 96 contextual terms for one-shot Android speech recognition |
 | POST | `/v1/voice/intent` | Authenticated. Interpret a short transcript with OpenRouter and execute only an unambiguous workspace switch |
 
-`POST /v1/workspaces` accepts `{}` or `{"root":"/absolute/desktop/path"}`.
+`POST /v1/workspaces` accepts `{}`, `{"root":"/absolute/desktop/path"}` or
+`{"root":"~"}`. Starting with API 1.13.0 the single literal `~` selects
+the host’s home regardless of its active workspace. No shell expansion
+is performed. Older hosts reject this value with HTTP 400.
 Blank or absent `root` uses the selected workspace root, then the desktop home
-directory. Explicit roots are trimmed, must be absolute, are canonicalized, and
+directory. Other explicit roots are trimmed, must be absolute, are canonicalized, and
 must name an existing directory. The bridge persists the new Harbor workspace,
 queues activation on the GUI thread, and returns `201` with the workspace
 record. A mobile release that exposes this action therefore requires the

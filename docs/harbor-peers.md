@@ -108,6 +108,18 @@ Credentials live in
 `mobile-devices.json`. Treat both as secrets. Do not log pair URIs, tokens,
 Tailscale node ids, or endpoint lists that include tokens.
 
+## Creating a remote workspace
+
+With a remote workspace open, ⌘N, New Workspace in the menu and the
+sidebar button send one authenticated `POST /v1/workspaces` with
+`{"root":"~"}` to the displayed computer. The host needs bridge 1.13.0
+or later. Its GUI activates the new workspace. The client opens the
+returned ID without a second activation, provided the original overlay
+is still active. Repeated requests for that host in the same window are
+ignored while pending. Errors appear in the remote prompt. On a lost reply,
+check the refreshed list before trying again. There is no automatic retry
+or fallback to local creation.
+
 ## Using a remote workspace
 
 A remote row shows the live directory basename from the additive `directory`

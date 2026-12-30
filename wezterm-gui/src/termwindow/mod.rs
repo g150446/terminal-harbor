@@ -354,7 +354,7 @@ pub struct TabState {
     /// tab.  We'll also route input to it.
     pub overlay: Option<OverlayState>,
     harbor_pairing_overlay: bool,
-    harbor_remote_overlay: bool,
+    harbor_remote_overlay: Option<harbor_sidebar::RemoteView>,
 }
 
 /// Manages the state/queue of lua based event handlers.
@@ -407,6 +407,7 @@ pub struct TermWindow {
     harbor_sidebar: Option<box_model::ComputedElement>,
     /// Number of sidebar body rows scrolled off the top.
     harbor_sidebar_scroll: usize,
+    pending_remote_creates: harbor_sidebar::PendingCreates,
     /// The selected workspace the sidebar last scrolled into view.
     harbor_sidebar_followed: Option<String>,
     /// Last sidebar-relevant pane title, keyed by pane. Agents animate a
@@ -756,6 +757,7 @@ impl TermWindow {
             fancy_tab_bar: None,
             harbor_sidebar: None,
             harbor_sidebar_scroll: 0,
+            pending_remote_creates: Default::default(),
             harbor_sidebar_followed: None,
             harbor_pane_titles: HashMap::new(),
             right_status: String::new(),
@@ -3765,10 +3767,11 @@ impl TermWindow {
         let overlay = {
             let mut state = self.tab_state(tab_id);
             state.harbor_pairing_overlay = false;
-            state.harbor_remote_overlay = false;
+            state.harbor_remote_overlay = None;
             state.overlay.take()
         };
         if let Some(overlay) = overlay {
+            self.invalidate_harbor_sidebar();
             Mux::get().remove_pane(overlay.pane.pane_id());
         }
         if let Some(window) = self.window.as_ref() {
@@ -3777,7 +3780,7 @@ impl TermWindow {
     }
 
     fn close_harbor_remote_overlay(&mut self, tab_id: TabId) {
-        if self.tab_state(tab_id).harbor_remote_overlay {
+        if self.tab_state(tab_id).harbor_remote_overlay.is_some() {
             self.cancel_overlay_for_tab(tab_id, None);
         }
     }

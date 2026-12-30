@@ -37,7 +37,7 @@ use window::WindowOps;
 
 pub const DEFAULT_PORT: u16 = 7780;
 const PAIR_TOKEN_TTL: Duration = Duration::from_secs(5 * 60);
-const API_VERSION: &str = "1.12.0";
+const API_VERSION: &str = "1.13.0";
 pub(crate) const AUTH_VERSION: &str = "hmac-sha256-v1";
 pub(crate) const PAIRING_CLIENT_NONCE_LEN: usize = 32;
 const AUTH_CLOCK_SKEW_SECS: u64 = 5 * 60;
@@ -2371,20 +2371,25 @@ fn handle_voice_intent(transcript: &str) -> anyhow::Result<String> {
     ))
 }
 
+fn workspace_root(
+    requested: Option<&str>,
+    selected: impl FnOnce() -> Option<PathBuf>,
+) -> anyhow::Result<PathBuf> {
+    match requested.map(str::trim).filter(|root| !root.is_empty()) {
+        Some("~") => dirs_next::home_dir(),
+        Some(root) => Some(PathBuf::from(root)),
+        None => selected().or_else(dirs_next::home_dir),
+    }
+    .ok_or_else(|| anyhow!("no default workspace directory is available"))
+}
+
 fn create_workspace(requested_root: Option<String>) -> anyhow::Result<String> {
-    let root = match requested_root
-        .as_deref()
-        .map(str::trim)
-        .filter(|root| !root.is_empty())
-    {
-        Some(root) => PathBuf::from(root),
-        None => harbor_workspace::rows()
+    let root = workspace_root(requested_root.as_deref(), || {
+        harbor_workspace::rows()
             .into_iter()
             .find(|row| row.selected)
             .and_then(|row| row.workspace.root)
-            .or_else(dirs_next::home_dir)
-            .ok_or_else(|| anyhow!("no default workspace directory is available"))?,
-    };
+    })?;
     if !root.is_absolute() {
         anyhow::bail!("workspace directory must be an absolute path");
     }
@@ -3572,6 +3577,21 @@ pub fn pairing_view() -> Option<PairingView> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_home_bypasses_the_selected_workspace() {
+        assert_eq!(
+            workspace_root(Some("~"), || panic!("unexpected selection lookup")).unwrap(),
+            dirs_next::home_dir().unwrap()
+        );
+        for root in [None, Some(" ")] {
+            assert_eq!(
+                workspace_root(root, || Some("/selected".into())).unwrap(),
+                PathBuf::from("/selected")
+            );
+        }
+        assert!(create_workspace(Some("~/child".into())).is_err());
+    }
 
     #[test]
     fn hmac_canonical_request_binds_method_target_and_body() {

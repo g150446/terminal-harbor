@@ -1194,3 +1194,24 @@ macstudioではCodexが生成した通常のソケットパスで委任を2回�
 
 mux PID と既存ペインの維持、同じペアリング ID の表示名が MagicDNS の先頭ラベルに変わったことを
 稼働中 GUI の `harbor-work peers` で確認した。
+
+## 2026-12-30 操作中の Mac のホームにワークスペースを作成
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `c3f42fbcb` + リモート新規作成の未コミット差分 |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) / cargo 1.97.1 (c980f4866 2026-06-30) |
+| ビルド日時 | 2026-12-30 15:14:54 JST |
+| `strip-ansi-escapes` | `89ee51ec6927719048127e3e0f1d518504f9ae45158973ab2c6df8fc020adb41` |
+| `wezterm` | `f5f89323ecb63b7d39b6b9689b17c804cfc614d1a2a909d360a544c131ddf60c` |
+| `wezterm-gui` | `f50e5839bc04ed9592db34cbbf92308287d4bb3ef524ed8805fe42ed5e21788d` |
+| `wezterm-mux-server` | `3d3c5aea95b3caa54d30b62579e5b950c8144c1f99ca6570317bf74c4e5308ec` |
+| 署名 | ad-hoc、両 Mac で配置前後に `codesign --verify --deep --strict` 合格 |
+| 配置日時 | 2026-12-30 リモート 15:17:14 JST、この Mac 15:17:29 JST |
+| 旧バンドル退避先 | 両 Mac とも `/private/tmp/harbor-new.4giWLa/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+両 Mac で mux PID と既存ペインを維持した。GUI の Harbor テスト 166 件が合格。
+リモートでホーム以外を選択し、署名付き API でホームを指定して作成した。
+新しいワークスペースが選択され、タブが 1 つで、`pwd` がホームに一致することを確認した。
+検証用ワークスペースは終了した。画面操作サービスが起動せず、⌘N とボタンの実操作は未検証。

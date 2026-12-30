@@ -1,5 +1,5 @@
-use crate::termwindow::UIItemType;
 use crate::termwindow::box_model::*;
+use crate::termwindow::UIItemType;
 use crate::utilsprites::RenderMetrics;
 use crate::{harbor_peer, harbor_workspace};
 use config::{Dimension, DimensionContext};
@@ -7,6 +7,44 @@ use mux::Mux;
 use std::path::PathBuf;
 use termwiz::cell::unicode_column_width;
 use window::color::LinearRgba;
+use window::WindowOps;
+
+#[derive(Clone)]
+pub(super) struct RemoteView {
+    server_id: String,
+    workspace_id: String,
+    pane_id: super::PaneId,
+    errors: std::sync::mpsc::Sender<&'static str>,
+}
+
+#[derive(Default)]
+pub(super) struct PendingCreates(std::collections::HashSet<String>);
+
+impl PendingCreates {
+    fn begin(&mut self, server: &str) -> bool {
+        self.0.insert(server.to_owned())
+    }
+
+    fn finish(&mut self, origin: &RemoteView, current: Option<&RemoteView>) -> bool {
+        self.0.remove(&origin.server_id)
+            && current.is_some_and(|view| view.pane_id == origin.pane_id)
+    }
+
+    fn button_title(&self, remote: Option<&RemoteView>, max_cols: usize) -> String {
+        let mut title = "＋  New workspace".to_string();
+        if let Some(view) = remote {
+            if self.0.contains(&view.server_id) {
+                title = "＋  Creating…".to_string();
+            }
+            title.push('\n');
+            title.push_str(&truncate_line(
+                &harbor_peer::peer_label(&view.server_id),
+                max_cols,
+            ));
+        }
+        title
+    }
+}
 
 fn new_workspace_directory(home: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     let home = home.ok_or_else(|| anyhow::anyhow!("unable to resolve the user home directory"))?;
@@ -273,29 +311,37 @@ impl crate::TermWindow {
                 }),
         );
 
+        let remote_view = self.active_remote_view();
+        let title = self
+            .pending_remote_creates
+            .button_title(remote_view.as_ref(), max_cols);
         header.push(
-            Element::new(&font, ElementContent::Text("＋  New workspace".to_string()))
-                .display(DisplayType::Block)
-                .item_type(UIItemType::HarborAddWorkspace)
-                .line_height(Some(1.55))
-                .padding(BoxDimension {
-                    left: Dimension::Pixels(16.),
-                    right: Dimension::Pixels(12.),
-                    top: Dimension::Pixels(4.),
-                    bottom: Dimension::Pixels(5.),
-                })
-                .min_width(Some(Dimension::Pixels(content_width)))
-                .max_width(Some(Dimension::Pixels(content_width)))
-                .colors(ElementColors {
+            wrapped_text_element(
+                &font,
+                &title,
+                max_cols,
+                ElementColors {
                     border: BorderColor::default(),
                     bg: navy.into(),
                     text: muted.into(),
-                })
-                .hover_colors(Some(ElementColors {
-                    border: BorderColor::default(),
-                    bg: LinearRgba(0.035, 0.09, 0.12, 0.96).into(),
-                    text: teal.into(),
-                })),
+                },
+            )
+            .display(DisplayType::Block)
+            .item_type(UIItemType::HarborAddWorkspace)
+            .line_height(Some(1.55))
+            .padding(BoxDimension {
+                left: Dimension::Pixels(16.),
+                right: Dimension::Pixels(12.),
+                top: Dimension::Pixels(4.),
+                bottom: Dimension::Pixels(5.),
+            })
+            .min_width(Some(Dimension::Pixels(content_width)))
+            .max_width(Some(Dimension::Pixels(content_width)))
+            .hover_colors(Some(ElementColors {
+                border: BorderColor::default(),
+                bg: LinearRgba(0.035, 0.09, 0.12, 0.96).into(),
+                text: teal.into(),
+            })),
         );
 
         for peer in harbor_peer::snapshot() {
@@ -371,7 +417,12 @@ impl crate::TermWindow {
                     .max_width(Some(Dimension::Pixels(content_width))),
                 );
             }
-            for remote in peer.workspaces {
+            for remote in &peer.workspaces {
+                if remote_view.as_ref().is_some_and(|view| {
+                    view.server_id == peer.server_id && view.workspace_id == remote.id
+                }) {
+                    selected_row = Some((children.len(), remote.id.clone()));
+                }
                 let (colors, hover) = Self::sidebar_colors(remote.selected);
                 children.push(
                     wrapped_text_element(
@@ -386,7 +437,7 @@ impl crate::TermWindow {
                     )
                     .item_type(UIItemType::HarborRemoteWorkspace {
                         server_id: peer.server_id.clone(),
-                        workspace_id: remote.id,
+                        workspace_id: remote.id.clone(),
                     })
                     .line_height(Some(1.25))
                     .padding(BoxDimension {
@@ -404,7 +455,7 @@ impl crate::TermWindow {
 
         for (index, row) in harbor_workspace::rows().into_iter().enumerate() {
             let (colors, hover) = Self::sidebar_colors(row.selected);
-            if row.selected {
+            if row.selected && remote_view.is_none() {
                 selected_row = Some((children.len(), row.workspace.mux_workspace.clone()));
             }
             // Line 1 is the live directory; the creation-time workspace name is
@@ -590,7 +641,46 @@ impl crate::TermWindow {
         self.render_element(computed, gl_state, None)
     }
 
+    fn active_remote_view(&self) -> Option<RemoteView> {
+        let tab = Mux::get().get_active_tab_for_window(self.mux_window_id)?;
+        let state = self.tab_state(tab.tab_id());
+        state.harbor_remote_overlay.clone()
+    }
+
     pub fn harbor_create_workspace(&mut self) -> anyhow::Result<()> {
+        if let Some(view) = self.active_remote_view() {
+            let window = self
+                .window
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("no active window"))?;
+            if !self.pending_remote_creates.begin(&view.server_id) {
+                return Ok(());
+            }
+            self.invalidate_harbor_sidebar();
+            window.invalidate();
+            std::thread::spawn(move || {
+                let server = view.server_id.clone();
+                let result = harbor_peer::create_home_workspace(&server);
+                window.notify(super::TermWindowNotif::Apply(Box::new(move |tw| {
+                    let current = tw.active_remote_view();
+                    tw.invalidate_harbor_sidebar();
+                    // Even reopening the same workspace creates a different overlay pane.
+                    if tw.pending_remote_creates.finish(&view, current.as_ref()) {
+                        match result {
+                            Ok(id) => tw.show_remote_workspace(view.server_id, id, false),
+                            Err(message) => {
+                                let _ = view.errors.send(message);
+                            }
+                        }
+                    }
+                    if let Some(window) = &tw.window {
+                        window.invalidate();
+                    }
+                })));
+                harbor_peer::refresh_peer(&server);
+            });
+            return Ok(());
+        }
         let pane = self
             .get_active_pane_or_overlay()
             .ok_or_else(|| anyhow::anyhow!("no active pane"))?;
@@ -646,17 +736,33 @@ impl crate::TermWindow {
     }
 
     pub fn harbor_open_remote_workspace(&mut self, server_id: String, workspace_id: String) {
+        self.show_remote_workspace(server_id, workspace_id, true);
+    }
+
+    fn show_remote_workspace(&mut self, server_id: String, workspace_id: String, activate: bool) {
         let mux = Mux::get();
         let tab = match mux.get_active_tab_for_window(self.mux_window_id) {
             Some(tab) => tab,
             None => return,
         };
         let host_label = crate::harbor_peer::peer_label(&server_id);
+        let (errors, receiver) = std::sync::mpsc::channel();
+        let server = server_id.clone();
+        let workspace = workspace_id.clone();
         let (overlay, future) = crate::overlay::start_overlay(self, &tab, move |_tab_id, term| {
-            crate::overlay::harbor_remote::show(term, server_id, workspace_id, host_label)
+            crate::overlay::harbor_remote::show(
+                term, server, workspace, host_label, activate, receiver,
+            )
         });
+        let pane_id = overlay.pane_id();
         self.assign_overlay(tab.tab_id(), overlay);
-        self.tab_state(tab.tab_id()).harbor_remote_overlay = true;
+        self.tab_state(tab.tab_id()).harbor_remote_overlay = Some(RemoteView {
+            server_id,
+            workspace_id,
+            pane_id,
+            errors,
+        });
+        self.invalidate_harbor_sidebar();
         promise::spawn::spawn(future).detach();
     }
 }
@@ -667,6 +773,30 @@ mod tests {
         new_workspace_directory, sidebar_visible_range, truncate_line, unicode_column_width,
         workspace_detail, workspace_title_line, wrap_sidebar_lines,
     };
+
+    #[test]
+    fn remote_creation_ignores_repeats_and_does_not_follow_a_late_reply() {
+        let mut pending = super::PendingCreates::default();
+        let view = super::RemoteView {
+            server_id: "one".into(),
+            workspace_id: "workspace".into(),
+            pane_id: 1,
+            errors: std::sync::mpsc::channel().0,
+        };
+        assert!(pending.begin("one"));
+        assert!(!pending.begin("one"));
+        assert!(pending.begin("two"));
+        assert_eq!(pending.button_title(None, 30), "＋  New workspace");
+        assert!(!pending.finish(&view, None));
+        assert!(pending.begin("one"));
+        let reopened = super::RemoteView {
+            pane_id: 2,
+            ..view.clone()
+        };
+        assert!(!pending.finish(&view, Some(&reopened)));
+        assert!(pending.begin("one"));
+        assert!(pending.finish(&view, Some(&view)));
+    }
 
     #[test]
     fn new_workspace_starts_in_the_home_directory() {

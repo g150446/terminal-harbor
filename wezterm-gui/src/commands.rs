@@ -1746,7 +1746,7 @@ pub fn derive_command_from_key_assignment(action: &KeyAssignment) -> Option<Comm
         },
         CreateWorkspace => CommandDef {
             brief: "New Workspace".into(),
-            doc: "Creates and selects a workspace rooted at the user's home directory".into(),
+            doc: "Creates a workspace in the home directory of the active local or remote computer".into(),
             keys: vec![(Modifiers::SUPER, "n".into())],
             args: &[ArgType::ActivePane],
             menubar: &["Window", "Workspace"],
