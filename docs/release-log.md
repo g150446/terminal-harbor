@@ -1175,3 +1175,22 @@ macstudioではCodexが生成したソケットの実体を設定して委任の
 macstudioではCodexが生成した通常のソケットパスで委任を2回実行した。
 同一スレッドの再利用、同じ要求IDを再送したときの再実行防止、キャンセルを確認した。
 検証完了後に検証用のプロジェクト許可を解除し、専用App Serverと検証用ワークスペースを終了した。
+
+## 2026-12-30 Tailscale のデバイス名をリモート見出しに表示
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `2e05948cf` + 表示名変更の未コミット差分 |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) / cargo 1.97.1 (c980f4866 2026-06-30) |
+| ビルド日時 | 2026-12-30 14:57:01 JST |
+| `wezterm-gui` | `01c3dd343cd5370d2e25920f6daf9156d347c22d74d40ee2dba3f9deb735f807` |
+| `wezterm` | `26980148ae4859cba669a06e83c4bfd4db9ac2a77634861a948a233881ebf59c` |
+| `wezterm-mux-server` | `8064004cbe070c9ffab6ac551ccab5522fbe3e180a6d70dc7798e593d7784156` |
+| `strip-ansi-escapes` | `89ee51ec6927719048127e3e0f1d518504f9ae45158973ab2c6df8fc020adb41` |
+| 署名 | ad-hoc、配置前後に `codesign --verify --deep --strict` 合格 |
+| 配置日時 | このMac 2026-12-30 14:57:10 JST |
+| 旧バンドル退避先 | `/private/tmp/terminal-harbor-label.lpd7bT/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+mux PID と既存ペインの維持、同じペアリング ID の表示名が MagicDNS の先頭ラベルに変わったことを
+稼働中 GUI の `harbor-work peers` で確認した。

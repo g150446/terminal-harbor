@@ -86,6 +86,12 @@ Turn the switch off when pairing is done. HMAC still protects integrity after
 pairing; the bridge remains plain HTTP on `:7780`, so nothing here hides
 request or response bodies from another node on the tailnet.
 
+The sidebar, Pairing menu and MCP peer list use the device name from the
+paired desktop’s Tailscale MagicDNS endpoint (only the first DNS label).
+Existing pairings use their saved endpoints and pick up renames on a successful
+session refresh. IP-only or LAN-only peers retain the reported computer name,
+then the host name or “Paired Harbor” if unavailable.
+
 If only Tailscale routes fail, the sidebar says so under the host heading and
 the Pairing menu gains **Use Local Network for <host>**. LAN HTTP is used only
 after that choice, and a tailnet pairing never drops to LAN on its own.

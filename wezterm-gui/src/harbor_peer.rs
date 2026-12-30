@@ -591,7 +591,30 @@ pub fn pair_status() -> Option<String> {
     INNER.lock().pair_status.clone()
 }
 
+fn tailscale_label(endpoint: &PeerEndpoint) -> Option<String> {
+    if !matches!(
+        endpoint.kind.as_str(),
+        "tailscale_direct" | "tailscale_https"
+    ) {
+        return None;
+    }
+    let url = url::Url::parse(&endpoint.url).ok()?;
+    let host = url
+        .domain()?
+        .trim_end_matches('.')
+        .strip_suffix(".ts.net")?;
+    let (name, tailnet) = host.split_once('.')?;
+    if name.is_empty() || tailnet.is_empty() || tailnet.contains('.') {
+        return None;
+    }
+    Some(name.to_string())
+}
+
 fn peer_label_from(peer: &PersistedPeer) -> String {
+    // Signed session endpoints carry the MagicDNS name even when we use an IP.
+    if let Some(label) = peer.endpoints.iter().find_map(tailscale_label) {
+        return label;
+    }
     let name = peer.device_name.trim();
     if !name.is_empty() {
         return name.to_string();
@@ -1454,6 +1477,28 @@ mod tests {
             .iter()
             .map(|endpoint| endpoint.url.clone())
             .collect()
+    }
+
+    #[test]
+    fn peer_label_tracks_magicdns_renames_without_exposing_the_tailnet() {
+        let mut peer: PersistedPeer = serde_json::from_value(serde_json::json!({
+            "server_id": "server", "client_id": "client", "secret": "",
+            "device_name": "作業用 Mac", "host_name": "local-host",
+            "endpoints": [
+                {"kind":"lan", "url":"http://wrong.example.ts.net:7780"},
+                {"kind":"tailscale_direct", "url":"http://100.64.0.20:7780"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(peer_label_from(&peer), "作業用 Mac");
+        peer.endpoints
+            .push(direct_endpoint("studio.example.ts.net."));
+        assert_eq!(peer_label_from(&peer), "studio");
+        peer.endpoints = vec![PeerEndpoint {
+            kind: "tailscale_https".into(),
+            url: "https://renamed.example.ts.net".into(),
+        }];
+        assert_eq!(peer_label_from(&peer), "renamed");
     }
 
     #[test]
