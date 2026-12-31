@@ -20,6 +20,7 @@ dhat-heap.json
 /gh_pages/
 /.cache/
 /docs/releases.json
+/docs/release-log.local.md
 /docs/SUMMARY.md
 /docs/cli/cli/index.md
 /docs/recipes/index.md

@@ -127,7 +127,11 @@ cargo +stable build --release \
 参照していなくてもstrict署名検証を失敗させることがあります。`otool -L`で依存関係を
 確認し、配布バイナリが参照しない旧ライブラリを完成バンドルへ混入させないでください。
 
-配置後は次を`docs/release-log.md`に追記します。
+この Mac への配置後は、Git 管理外の `docs/release-log.local.md` に次を追記します。
+ファイルがなければ作成し、新しい記録を先頭に置きます。このファイルにはこの作業
+ツリーで行った配置のみを記録します。過去の共有履歴は `docs/release-log.md` に残し、
+共有が必要なリリース履歴はそこに記録します。ローカル記録は Git に保存されないため、
+必要に応じて別途バックアップしてください。
 
 - source commitとdirty treeの有無
 - Rust toolchain、ビルド日時、4バイナリのSHA-256

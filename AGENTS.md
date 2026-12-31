@@ -98,7 +98,7 @@ or bundled contents, finish the task by building a complete release bundle and
 replacing `/Applications/Terminal Harbor.app` with it. Do not treat a source
 change or a successful local build as deployed. Stage, sign, verify, and swap
 the whole bundle as described below, then use the restart mode required by the
-change. Record the deployment in `docs/release-log.md`.
+change. Record the deployment in `docs/release-log.local.md`.
 
 Never overwrite files inside the running bundle. Stage a complete bundle in a
 temporary directory, sign it, verify the signature, and only then swap it into
@@ -118,9 +118,11 @@ server change with a preserving restart fails silently: the feature is simply
 absent while the old host keeps running. See
 [`docs/restarting.md`](docs/restarting.md).
 
-Record every deployment in [`docs/release-log.md`](docs/release-log.md) with the
-fields `docs/maintenance.md` lists. Note that `codesign` rewrites the binary, so
-hashes of the installed bundle never match `target/release`.
+Record every local deployment in the gitignored `docs/release-log.local.md`
+with the fields `docs/maintenance.md` lists. Keep shared release history in
+[`docs/release-log.md`](docs/release-log.md) when a release is intended to be
+shared. Note that `codesign` rewrites the binary, so hashes of the installed
+bundle never match `target/release`.
 
 ## Documentation Maintenance
 
@@ -140,7 +142,8 @@ changes to:
 `docs/mobile-bridge.md` the HTTP bridge, `docs/agent-plans.md` the agent plan
 endpoint, `docs/harbor-peers.md` Harbor-to-Harbor pairing over that bridge,
 `docs/restarting.md` the user-facing restart rules, `docs/maintenance.md` the
-runbook, and `docs/release-log.md` the deployment history. `docs/changelog.md` is upstream WezTerm's; do not put Harbor notes
+runbook, `docs/release-log.md` the shared deployment history, and the gitignored
+`docs/release-log.local.md` the machine-local deployment history. `docs/changelog.md` is upstream WezTerm's; do not put Harbor notes
 there.
 
 If no suitable document exists and future maintainers need context, add a
