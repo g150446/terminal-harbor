@@ -1,3 +1,5 @@
+mod transfer;
+
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
@@ -109,16 +111,44 @@ fn handle_mcp(class: &str, message: Value) -> Option<Value> {
         "tools/list" => json!({"tools":tools()}),
         "tools/call" => {
             let params = &message["params"];
-            let reply = match make_request(params["name"].as_str().unwrap_or_default(), &params["arguments"]) {
-                Ok(request) => call_gui(class, &request)
-                    .unwrap_or_else(|_| Reply::error("unavailable", "Local Harbor did not complete the request. Check its status before retrying.")),
+            let name = params["name"].as_str().unwrap_or_default();
+            let arguments = &params["arguments"];
+            if matches!(name, "harbor_get" | "harbor_put") {
+                let Ok(transfer) = transfer::Transfer::parse(name, arguments) else {
+                    return Some(rpc_error(id, -32602, "Invalid tool name or arguments"));
+                };
+                let reply = transfer.run(&mut |request| call_gui(class, request));
+                return Some(json!({"jsonrpc":"2.0","id":id,"result":tool_result(&reply)}));
+            }
+            let reply = match make_request(name, arguments) {
+                Ok(request) => {
+                    let request_id = match &request {
+                        Request::Remote {
+                            call: Call::Exec { request_id, .. },
+                            ..
+                        } => Some(request_id.clone()),
+                        _ => None,
+                    };
+                    let mut reply = call_gui(class, &request)
+                        .unwrap_or_else(|_| Reply::error("unavailable", "Local Harbor did not complete the request. Check its status before retrying."));
+                    // The command may have started even though its reply was
+                    // lost, so the caller needs the ID that was made up here.
+                    if let (false, Some(request_id)) = (reply.ok, request_id) {
+                        reply.result["request_id"] = request_id.into();
+                    }
+                    reply
+                }
                 Err(()) => return Some(rpc_error(id, -32602, "Invalid tool name or arguments")),
             };
-            json!({"content":[{"type":"text","text":reply.result.to_string()}],"structuredContent":reply.result,"isError":!reply.ok})
+            tool_result(&reply)
         }
         _ => return Some(rpc_error(id, -32601, "Method not found")),
     };
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+}
+
+fn tool_result(reply: &Reply) -> Value {
+    json!({"content":[{"type":"text","text":reply.result.to_string()}],"structuredContent":reply.result,"isError":!reply.ok})
 }
 
 fn make_request(name: &str, args: &Value) -> Result<Request, ()> {
@@ -133,6 +163,8 @@ fn make_request(name: &str, args: &Value) -> Result<Request, ()> {
         "harbor_apply_patch" => "apply_patch",
         "harbor_run" => "run",
         "harbor_delegate" => "delegate",
+        "harbor_exec" => "exec",
+        "harbor_reply" => "reply",
         "harbor_status" => "status",
         "harbor_cancel" => "cancel",
         _ => return Err(()),
@@ -146,20 +178,48 @@ fn make_request(name: &str, args: &Value) -> Result<Request, ()> {
         return Err(());
     }
     args.insert("operation".into(), operation.into());
+    if operation == "exec" && args.get("request_id").map(Value::is_null).unwrap_or(true) {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        args.insert("request_id".into(), request_id.into());
+    }
     let call: Call = serde_json::from_value(Value::Object(args)).map_err(|_| ())?;
     Ok(Request::Remote { peer, call })
+}
+
+fn string_field() -> Value {
+    json!({"type":"string"})
+}
+
+fn field_schema(field: &str) -> Value {
+    match field {
+        "offset" => json!({"type":"integer","minimum":0}),
+        "timeout_secs" => json!({"type":"integer","minimum":1,"maximum":86400}),
+        "overwrite" => json!({"type":"boolean"}),
+        "access" => json!({"type":"string","enum":["workspace","full"]}),
+        "decision" => {
+            json!({"type":"string","enum":["accept","accept_for_session","decline","cancel"]})
+        }
+        "answers" => {
+            json!({"type":"object","additionalProperties":{"type":"array","items":string_field()}})
+        }
+        _ => string_field(),
+    }
 }
 
 fn tools() -> Vec<Value> {
     let specs = [
         ("harbor_peers", "List paired desktop IDs and display names.", &[][..], false),
-        ("harbor_projects", "List projects granted to this paired desktop.", &[][..], true),
+        ("harbor_projects", "List projects granted to this paired desktop. A project named \"host\" means full access to that computer.", &[][..], true),
+        ("harbor_exec", "Run any shell command on a host that granted full access, as its signed-in user. Not interactive. Starts in the home directory unless cwd is given (absolute or ~/). Commands still running after a few seconds return state \"running\": poll harbor_status with project \"host\" and the returned id. Output keeps the first 32 KiB each of stdout and stderr. If the reply is lost, repeat the call with the same request_id instead of a new one.", &[("command", true), ("cwd", false), ("stdin", false), ("timeout_secs", false), ("request_id", false)][..], true),
+        ("harbor_get", "Copy a file of any type from a host that granted full access. path is remote; destination is a local path and defaults to ~/Downloads. If state is \"partial\", repeat the same call to continue. Archive directories first.", &[("path", true), ("destination", false), ("overwrite", false)][..], true),
+        ("harbor_put", "Copy a local file of any type to a host that granted full access. source is local; path is the remote file. If state is \"partial\", repeat the same call to continue. Archive directories first.", &[("source", true), ("path", true), ("overwrite", false)][..], true),
         ("harbor_list", "List files with a page offset and optional relative directory prefix.", &[("project", true), ("prefix", false), ("offset", false)][..], true),
         ("harbor_search", "Find a literal string in project text files under an optional directory prefix.", &[("project", true), ("query", true), ("prefix", false)][..], true),
-        ("harbor_read", "Read a UTF-8 file and the version required for edits.", &[("project", true), ("path", true)][..], true),
-        ("harbor_apply_patch", "Replace a text file using the version from harbor_read. Omit version to create a new file.", &[("project", true), ("path", true), ("text", true), ("version", false)][..], true),
+        ("harbor_read", "Read a UTF-8 file and the version required for edits. With project \"host\", path is absolute or starts with ~/.", &[("project", true), ("path", true)][..], true),
+        ("harbor_apply_patch", "Replace a text file using the version from harbor_read. Omit version to create a new file. With project \"host\", path is absolute or starts with ~/.", &[("project", true), ("path", true), ("text", true), ("version", false)][..], true),
         ("harbor_run", "Request an approved project test or build by its registered name. Use a fresh UUID for request_id and reuse it on retry.", &[("project", true), ("command", true), ("request_id", true)][..], true),
-        ("harbor_delegate", "Send a task to the project's dedicated Codex session. Use a fresh UUID for request_id and reuse it on retry.", &[("project", true), ("prompt", true), ("request_id", true)][..], true),
+        ("harbor_delegate", "Give a task to Codex on the paired desktop and read its report with harbor_status. Use a fresh UUID for request_id and reuse it on retry. With project \"host\", cwd picks the directory, thread continues an earlier conversation by the thread ID in its status, and access \"full\" lifts Codex's sandbox (default \"workspace\"). Otherwise the project's dedicated conversation is used.", &[("project", true), ("prompt", true), ("request_id", true), ("cwd", false), ("thread", false), ("access", false)][..], true),
+        ("harbor_reply", "Answer the question shown by harbor_status in state \"awaiting_reply\". Send decision for approvals, or answers keyed by question ID for user input, as reply_with says. Ask the user first when the decision is theirs to make.", &[("project", true), ("id", true), ("question_id", true), ("decision", false), ("answers", false)][..], true),
         ("harbor_status", "Read the state and bounded output of a request.", &[("project", true), ("id", true)][..], true),
         ("harbor_cancel", "Cancel a pending or active request on this peer.", &[("project", true), ("id", true)][..], true),
     ];
@@ -167,12 +227,11 @@ fn tools() -> Vec<Value> {
         let mut properties = serde_json::Map::new();
         let mut required = Vec::new();
         if *remote {
-            properties.insert("peer".into(), json!({"type":"string"}));
+            properties.insert("peer".into(), string_field());
             required.push("peer");
         }
         for &(field, needed) in *fields {
-            let schema = if field == "offset" { json!({"type":"integer","minimum":0}) } else { json!({"type":"string"}) };
-            properties.insert(field.into(), schema);
+            properties.insert(field.into(), field_schema(field));
             if needed {
                 required.push(field);
             }
@@ -198,5 +257,41 @@ mod tests {
             &json!({"peer":"host","project":"p","path":"src/x","operation":"run"})
         )
         .is_err());
+    }
+
+    #[test]
+    fn harbor_work_mcp_has_no_grant_tool() {
+        assert!(tools().iter().all(|tool| {
+            let name = tool["name"].as_str().unwrap();
+            !name.contains("grant") && !name.contains("access") && !name.contains("approve")
+        }));
+    }
+
+    #[test]
+    fn harbor_work_mcp_exec_gets_a_request_id() {
+        let request = make_request("harbor_exec", &json!({"peer":"host","command":"ls"}));
+        let Ok(Request::Remote {
+            call: Call::Exec { request_id, .. },
+            ..
+        }) = request
+        else {
+            panic!("not an exec request");
+        };
+        assert!(uuid::Uuid::parse_str(&request_id).is_ok());
+    }
+
+    #[test]
+    fn harbor_work_mcp_plain_delegation_stays_readable_by_older_hosts() {
+        let request = make_request(
+            "harbor_delegate",
+            &json!({"peer":"host","project":"p","prompt":"x","request_id":"id"}),
+        );
+        let Ok(Request::Remote { call, .. }) = request else {
+            panic!("not a remote request");
+        };
+        assert_eq!(
+            serde_json::to_value(call).unwrap(),
+            json!({"operation":"delegate","project":"p","prompt":"x","request_id":"id"})
+        );
     }
 }

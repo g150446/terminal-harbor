@@ -13,7 +13,7 @@ use http_req::request::{Method, Request};
 use http_req::uri::Uri;
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use mux::pane::CachePolicy;
-use mux::renderable::RenderableDimensions;
+use mux::renderable::{RenderableDimensions, StableCursorPosition};
 use mux::Mux;
 use parking_lot::Mutex;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
@@ -29,6 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, thread};
+use termwiz::surface::CursorVisibility;
 use uuid::Uuid;
 use walkdir::{DirEntry, WalkDir};
 use wezterm_term::color::{ColorAttribute, ColorPalette, SrgbaTuple};
@@ -37,7 +38,7 @@ use window::WindowOps;
 
 pub const DEFAULT_PORT: u16 = 7780;
 const PAIR_TOKEN_TTL: Duration = Duration::from_secs(5 * 60);
-const API_VERSION: &str = "1.13.0";
+const API_VERSION: &str = "1.14.0";
 pub(crate) const AUTH_VERSION: &str = "hmac-sha256-v1";
 pub(crate) const PAIRING_CLIENT_NONCE_LEN: usize = 32;
 const AUTH_CLOCK_SKEW_SECS: u64 = 5 * 60;
@@ -76,6 +77,10 @@ struct DeviceRecord {
     /// flow. Used to replace a peer's credential instead of stacking copies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tailscale_id: Option<String>,
+    /// The owner of this computer lets this peer act as them. Only honored for
+    /// peers whose identity Tailscale vouched for; see `granted_full_access`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    full_access: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -1568,9 +1573,97 @@ pub(crate) fn work_incoming_peers() -> serde_json::Value {
         .devices
         .values()
         .filter(|device| device.auth_version == 2)
-        .map(|device| serde_json::json!({ "client_id": device.client_id, "name": device.name }))
+        .map(|device| {
+            serde_json::json!({
+                "client_id": device.client_id,
+                "name": device.name,
+                "tailscale": device.tailscale_id.is_some(),
+                "full_access": granted_full_access(inner.devices.values(), &device.client_id),
+            })
+        })
         .collect();
     serde_json::json!({ "peers": peers })
+}
+
+/// A Harbor that paired with this computer over Tailscale.
+pub(crate) struct IncomingDesktop {
+    pub client_id: String,
+    pub name: String,
+    pub full_access: bool,
+}
+
+/// The one record that may hold full access under this client id. Peers choose
+/// their own client id, so a second record with the same id could belong to
+/// another device; that makes the id ambiguous and nobody gets access.
+fn full_access_candidate<'a>(
+    devices: impl Iterator<Item = &'a DeviceRecord>,
+    client_id: &str,
+) -> Option<&'a DeviceRecord> {
+    let mut matching = devices.filter(|device| device.client_id == client_id);
+    let device = matching.next()?;
+    (matching.next().is_none()
+        && !client_id.is_empty()
+        && device.auth_version == 2
+        && device.tailscale_id.is_some())
+    .then_some(device)
+}
+
+fn granted_full_access<'a>(
+    devices: impl Iterator<Item = &'a DeviceRecord>,
+    client_id: &str,
+) -> bool {
+    full_access_candidate(devices, client_id)
+        .map(|device| device.full_access)
+        .unwrap_or(false)
+}
+
+pub(crate) fn has_full_access(client_id: &str) -> bool {
+    granted_full_access(INNER.lock().devices.values(), client_id)
+}
+
+pub(crate) fn incoming_desktops() -> Vec<IncomingDesktop> {
+    let inner = INNER.lock();
+    let mut peers: Vec<_> = inner
+        .devices
+        .values()
+        .filter_map(|device| full_access_candidate(inner.devices.values(), &device.client_id))
+        .map(|device| IncomingDesktop {
+            client_id: device.client_id.clone(),
+            name: device.name.chars().filter(|c| !c.is_control()).collect(),
+            full_access: device.full_access,
+        })
+        .collect();
+    peers.sort_by(|a, b| (&a.name, &a.client_id).cmp(&(&b.name, &b.client_id)));
+    peers
+}
+
+/// Flip full access for one peer and return the new state. A grant that could
+/// not be saved is undone; a revocation applies at once even if saving failed,
+/// and the error tells the owner that a restart would bring the grant back.
+pub(crate) fn toggle_full_access(client_id: &str) -> anyhow::Result<bool> {
+    let mut inner = INNER.lock();
+    anyhow::ensure!(
+        full_access_candidate(inner.devices.values(), client_id).is_some(),
+        "this Harbor did not pair over Tailscale"
+    );
+    let device = inner
+        .devices
+        .values_mut()
+        .find(|device| device.client_id == client_id)
+        .context("unknown device")?;
+    device.full_access = !device.full_access;
+    let enabled = device.full_access;
+    if let Err(err) = save_devices(&inner) {
+        if enabled {
+            for device in inner.devices.values_mut() {
+                if device.client_id == client_id {
+                    device.full_access = false;
+                }
+            }
+        }
+        return Err(err);
+    }
+    Ok(enabled)
 }
 
 pub(crate) fn derive_device_key(
@@ -1694,6 +1787,7 @@ fn mint_device_credential(
         created_at: now_unix(),
         auth_version: 2,
         tailscale_id: tailscale_id.map(str::to_string),
+        full_access: false,
     };
     if let Some(node_id) = tailscale_id {
         // Re-pairing the same tailnet node replaces its credential instead of
@@ -1810,6 +1904,7 @@ fn pair_tailnet(
         Err(response) => return response,
     };
     let minted = mint_device_credential(&request, "Harbor peer", Some(&node.id));
+    crate::harbor_peer::notify_sidebar();
     let endpoints = connection_endpoints(&minted.host, minted.port);
     signed_response(
         200,
@@ -1916,6 +2011,7 @@ fn pair(raw_path: &str, headers: &HashMap<String, String>, body: &[u8]) -> HttpR
         created_at: now_unix(),
         auth_version,
         tailscale_id: None,
+        full_access: false,
     };
     inner.devices.insert(stored_secret.clone(), record);
     if let Err(err) = save_devices(&inner) {
@@ -2709,6 +2805,7 @@ fn terminal_key_code(key: &str) -> Option<(KeyCode, KeyModifiers)> {
         "space" => Some((KeyCode::Char(' '), KeyModifiers::NONE)),
         "tab" => Some((KeyCode::Tab, KeyModifiers::NONE)),
         "shift-tab" => Some((KeyCode::Tab, KeyModifiers::SHIFT)),
+        "backspace" => Some((KeyCode::Backspace, KeyModifiers::NONE)),
         _ => None,
     }
 }
@@ -3179,26 +3276,69 @@ fn fetched_pane_lines(
     Ok(lines)
 }
 
+/// Cursor position relative to the first line of the mirrored `text`.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct MirrorCursor {
+    row: usize,
+    col: usize,
+    visible: bool,
+}
+
+/// `join_styled_rows` drops leading blank rows, so the row must be shifted by
+/// the same amount. A cursor above the first remaining line has no position in
+/// `text` and is omitted; one below the last line is kept.
+fn mirror_cursor(
+    cursor: &StableCursorPosition,
+    range: &std::ops::Range<StableRowIndex>,
+    rows: &[(String, Vec<ColorRun>)],
+) -> Option<MirrorCursor> {
+    if !range.contains(&cursor.y) {
+        return None;
+    }
+    let row = (cursor.y - range.start) as usize;
+    let row = match rows.iter().position(|(text, _)| !text.is_empty()) {
+        Some(dropped) => row.checked_sub(dropped)?,
+        // Every row is blank and `text` is empty, so there is nothing to align to.
+        None => 0,
+    };
+    Some(MirrorCursor {
+        row,
+        col: cursor.x,
+        visible: cursor.visibility == CursorVisibility::Visible,
+    })
+}
+
+struct PaneMirror {
+    text: String,
+    runs: Vec<ColorRun>,
+    foreground: String,
+    background: String,
+    truncated: bool,
+    cursor: Option<MirrorCursor>,
+}
+
 fn pane_mirror(
     pane: &std::sync::Arc<dyn mux::pane::Pane>,
     nlines: usize,
-) -> anyhow::Result<(String, Vec<ColorRun>, String, String, bool)> {
+) -> anyhow::Result<PaneMirror> {
     let palette = pane.palette();
     let dims = pane.get_dimensions();
-    let (rows, truncated) = screen_row_range(&dims, nlines);
-    let lines = fetched_pane_lines(pane, rows)?;
+    let cursor = pane.get_cursor_position();
+    let (range, truncated) = screen_row_range(&dims, nlines);
+    let lines = fetched_pane_lines(pane, range.clone())?;
     let rows: Vec<(String, Vec<ColorRun>)> = lines
         .iter()
         .map(|line| styled_row_from_line(line, &palette))
         .collect();
     let (text, runs) = join_styled_rows(&rows);
-    Ok((
+    Ok(PaneMirror {
         text,
         runs,
-        srgba_to_hex(palette.foreground),
-        srgba_to_hex(palette.background),
+        foreground: srgba_to_hex(palette.foreground),
+        background: srgba_to_hex(palette.background),
         truncated,
-    ))
+        cursor: mirror_cursor(&cursor, &range, &rows),
+    })
 }
 
 #[derive(Debug)]
@@ -3472,18 +3612,21 @@ fn screen_text(
     pane: &std::sync::Arc<dyn mux::pane::Pane>,
     nlines: usize,
 ) -> anyhow::Result<String> {
-    let (text, runs, foreground, background, truncated) = pane_mirror(pane, nlines)?;
+    let mirror = pane_mirror(pane, nlines)?;
 
-    Ok(serde_json::json!({
-        "text": text,
+    let mut json = serde_json::json!({
+        "text": mirror.text,
         "lines": nlines,
-        "truncated": truncated,
+        "truncated": mirror.truncated,
         "alt_screen": pane.is_alt_screen_active(),
-        "foreground": foreground,
-        "background": background,
-        "runs": runs.iter().map(color_run_json).collect::<Vec<_>>(),
-    })
-    .to_string())
+        "foreground": mirror.foreground,
+        "background": mirror.background,
+        "runs": mirror.runs.iter().map(color_run_json).collect::<Vec<_>>(),
+    });
+    if let Some(cursor) = mirror.cursor {
+        json["cursor"] = serde_json::json!(cursor);
+    }
+    Ok(json.to_string())
 }
 
 /// Toggle the pairing QR panel in the sidebar and mint a fresh one-time token.
@@ -3638,6 +3781,53 @@ mod tests {
     fn session_names_are_non_empty() {
         assert!(!device_name().is_empty());
         assert!(!host_name().is_empty());
+    }
+
+    fn full_access_record(client_id: &str, tailscale: bool, full_access: bool) -> DeviceRecord {
+        DeviceRecord {
+            client_id: client_id.into(),
+            auth_version: 2,
+            tailscale_id: tailscale.then(|| "node".into()),
+            full_access,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn full_access_needs_a_grant_and_a_tailscale_pairing() {
+        let devices = [
+            full_access_record("granted", true, true),
+            full_access_record("not-granted", true, false),
+            full_access_record("phone", false, true),
+            full_access_record("", true, true),
+        ];
+        let allowed = |id| granted_full_access(devices.iter(), id);
+        assert!(allowed("granted"));
+        assert!(!allowed("not-granted"));
+        assert!(!allowed("phone"));
+        assert!(!allowed(""));
+        assert!(!allowed("unknown"));
+    }
+
+    #[test]
+    fn full_access_is_refused_when_another_device_claims_the_same_id() {
+        let devices = [
+            full_access_record("same", true, true),
+            full_access_record("same", false, false),
+        ];
+        assert!(!granted_full_access(devices.iter(), "same"));
+    }
+
+    #[test]
+    fn device_records_without_full_access_load_as_not_granted() {
+        let record: DeviceRecord = serde_json::from_str(
+            r#"{"client_id":"a","token":"t","name":"Mac","created_at":1,"auth_version":2,"tailscale_id":"n"}"#,
+        )
+        .unwrap();
+        assert!(!record.full_access);
+        assert!(!serde_json::to_string(&record)
+            .unwrap()
+            .contains("full_access"));
     }
 
     #[test]
@@ -3907,6 +4097,46 @@ mod tests {
         assert_eq!(screen_row_range(&dims, 60), (100..160, true));
     }
 
+    fn cursor_in(rows: &[&str], y: StableRowIndex) -> Option<MirrorCursor> {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|text| (text.to_string(), Vec::new()))
+            .collect();
+        let cursor = StableCursorPosition {
+            x: 2,
+            y,
+            ..Default::default()
+        };
+        mirror_cursor(&cursor, &(100..100 + rows.len() as StableRowIndex), &rows)
+    }
+
+    #[test]
+    fn mirrored_cursor_follows_the_rows_that_remain_in_the_text() {
+        let row = |cursor: Option<MirrorCursor>| cursor.map(|cursor| cursor.row);
+        assert_eq!(row(cursor_in(&["a", "$"], 101)), Some(1));
+        assert_eq!(row(cursor_in(&["", "", "a", "$"], 103)), Some(1));
+        // Trailing blank rows are trimmed from the text but still hold a cursor.
+        assert_eq!(row(cursor_in(&["", "a", "", ""], 103)), Some(2));
+        assert_eq!(row(cursor_in(&["", ""], 101)), Some(0));
+    }
+
+    #[test]
+    fn mirrored_cursor_is_omitted_outside_the_text() {
+        assert_eq!(cursor_in(&["", "a"], 100), None);
+        assert_eq!(cursor_in(&["a"], 99), None);
+        assert_eq!(cursor_in(&["a"], 101), None);
+    }
+
+    #[test]
+    fn mirrored_cursor_reports_a_hidden_cursor() {
+        let cursor = StableCursorPosition {
+            visibility: CursorVisibility::Hidden,
+            ..Default::default()
+        };
+        let rows = [("a".to_string(), Vec::new())];
+        assert!(!mirror_cursor(&cursor, &(0..1), &rows).unwrap().visible);
+    }
+
     fn default_line(text: &str) -> Line {
         Line::from_text(text, &wezterm_term::CellAttributes::default(), 0, None)
     }
@@ -4057,6 +4287,10 @@ mod tests {
             terminal_key_code("return"),
             Some((KeyCode::Enter, KeyModifiers::NONE))
         ));
+        assert!(matches!(
+            terminal_key_code("backspace"),
+            Some((KeyCode::Backspace, KeyModifiers::NONE))
+        ));
         assert!(terminal_key_code("ctrl-d").is_none());
     }
 
@@ -4185,7 +4419,11 @@ mod tests {
                 direct_switch_candidate(spoken, &workspaces)
                     .unwrap_or_else(|err| panic!("{spoken:?} rejected: {err}"))
                     .directory,
-                if spoken == "handy" { "Handy" } else { "terminal-harbor" },
+                if spoken == "handy" {
+                    "Handy"
+                } else {
+                    "terminal-harbor"
+                },
             );
         }
     }
@@ -4346,7 +4584,9 @@ mod tests {
         // One short sentence near the cut point, then filler with no more
         // punctuation until well past G2_SUMMARY_MAX_CHARS.
         let head = "最初の結果です。";
-        let filler: String = std::iter::repeat('あ').take(G2_SUMMARY_MAX_CHARS + 500).collect();
+        let filler: String = std::iter::repeat('あ')
+            .take(G2_SUMMARY_MAX_CHARS + 500)
+            .collect();
         let summary = format!("{head}{filler}");
         let truncated = truncate_g2_summary(&summary);
 
@@ -4368,7 +4608,9 @@ mod tests {
     fn g2_summary_without_nearby_boundary_still_marks_truncation() {
         // No sentence-ending punctuation anywhere, so no boundary exists
         // within the lookback window; must still hard-cut safely and mark it.
-        let summary: String = std::iter::repeat('あ').take(G2_SUMMARY_MAX_CHARS + 500).collect();
+        let summary: String = std::iter::repeat('あ')
+            .take(G2_SUMMARY_MAX_CHARS + 500)
+            .collect();
         let truncated = truncate_g2_summary(&summary);
         assert!(truncated.ends_with(G2_SUMMARY_TRUNCATION_MARK));
         assert!(truncated.chars().count() < summary.chars().count());
@@ -4376,7 +4618,9 @@ mod tests {
 
     #[test]
     fn g2_summary_from_model_applies_truncation() {
-        let filler: String = std::iter::repeat('あ').take(G2_SUMMARY_MAX_CHARS + 500).collect();
+        let filler: String = std::iter::repeat('あ')
+            .take(G2_SUMMARY_MAX_CHARS + 500)
+            .collect();
         let view = g2_summary_from_model(
             ModelG2View {
                 waiting_for_user: true,
@@ -4388,7 +4632,10 @@ mod tests {
         )
         .unwrap();
         assert!(view.summary.ends_with(G2_SUMMARY_TRUNCATION_MARK));
-        assert!(view.summary.chars().count() <= G2_SUMMARY_MAX_CHARS + G2_SUMMARY_TRUNCATION_MARK.chars().count());
+        assert!(
+            view.summary.chars().count()
+                <= G2_SUMMARY_MAX_CHARS + G2_SUMMARY_TRUNCATION_MARK.chars().count()
+        );
     }
 
     #[test]

@@ -337,6 +337,16 @@ impl CommandDef {
             }
         }
 
+        // Harbors that can be let into this computer, which is a separate set
+        // from the ones this computer controls.
+        #[cfg(target_os = "macos")]
+        for peer in crate::harbor_mobile::incoming_desktops() {
+            let action = KeyAssignment::HarborToggleFullAccess(peer.client_id);
+            if let Some(command) = Self::expand_action(action, config, false) {
+                result.push(command);
+            }
+        }
+
         // And sweep to pick up stuff from their key assignments
         let inputmap = InputMap::new(config);
         for ((keycode, mods), entry) in inputmap.keys.default.iter() {
@@ -1724,6 +1734,27 @@ pub fn derive_command_from_key_assignment(action: &KeyAssignment) -> Option<Comm
             menubar: &["Pairing"],
             icon: Some("md_lock_open_variant"),
         },
+        HarborToggleFullAccess(client_id) => {
+            let peer = crate::harbor_mobile::incoming_desktops()
+                .into_iter()
+                .find(|peer| peer.client_id == *client_id);
+            let (name, enabled) = peer
+                .map(|peer| (peer.name, peer.full_access))
+                .unwrap_or_else(|| ("Paired Harbor".to_string(), false));
+            CommandDef {
+                brief: if enabled {
+                    format!("Full Access for {name}: On (Click to Turn Off)")
+                } else {
+                    format!("Full Access for {name}: Off (Click to Turn On)")
+                }
+                .into(),
+                doc: "Lets this Harbor use every file and run any command as you".into(),
+                keys: vec![],
+                args: &[],
+                menubar: &["Pairing"],
+                icon: Some("md_shield_key"),
+            }
+        }
         HarborUnpairPeer(server_id) => CommandDef {
             brief: format!("Unpair {}", crate::harbor_peer::peer_label(server_id)).into(),
             doc: "Forgets this paired Terminal Harbor".into(),

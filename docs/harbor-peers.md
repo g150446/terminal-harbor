@@ -88,9 +88,12 @@ request or response bodies from another node on the tailnet.
 
 The sidebar, Pairing menu and MCP peer list use the device name from the
 paired desktop’s Tailscale MagicDNS endpoint (only the first DNS label).
-Existing pairings use their saved endpoints and pick up renames on a successful
-session refresh. IP-only or LAN-only peers retain the reported computer name,
-then the host name or “Paired Harbor” if unavailable.
+If the host reports only an address, the name comes from this computer’s own
+`tailscale status`, matched by that address and re-read at most once a minute.
+The last known name is kept in `paired-desktops.json`, so a failed lookup on
+either side does not change it, and renames follow a later refresh. Peers never
+seen on Tailscale show the reported computer name, then the host name or
+“Paired Harbor” if unavailable.
 
 If only Tailscale routes fail, the sidebar says so under the host heading and
 the Pairing menu gains **Use Local Network for <host>**. LAN HTTP is used only
@@ -102,6 +105,18 @@ from `harbor_peer::snapshot()`. The poller notifies on every refresh, so
 labels, or their LAN-confirmation state changes.
 
 Mutual access is two pairings: each machine is a client of the other.
+
+### Keeping one Mac out of reach
+
+To control other Macs from a main Mac without letting them in, keep **Tailscale
+Auto-Pair** off on the main Mac, do not share its pair URI, and leave every
+**Full Access for …** item there off. The other Macs can still hand it files
+through Taildrop, which delivers to Downloads and exposes nothing else.
+
+Prefer these settings to Tailscale access rules for this purpose: rules replace
+the allow-all policy for every device and do not cover traffic on the local
+network. Add rules when the main Mac also serves SSH, screen sharing, or file
+sharing, which Harbor does not guard.
 
 Credentials live in
 `~/Library/Application Support/terminal-harbor/paired-desktops.json` next to
@@ -130,19 +145,40 @@ field (falling back to `name`). Clicking it:
 3. Sends typed lines with `POST /instruction` and allowlisted keys with
    `POST /key`
 
-The overlay holds typed text in an instruction line. Enter sends and submits
-it. Tab and Shift+Tab first send any typed text without submitting it, then
-send the key to the remote pane for completion. The resulting command line
-appears in the screen mirror. Up, Down, Ctrl-C, and Space on an empty
-instruction line also go directly to the remote pane.
+The overlay holds typed text as a local draft, drawn at the remote cursor so it
+looks like typing in a local terminal. The remote pane sees nothing until the
+draft is sent, so suggestions that appear while typing (zsh autosuggestions, or
+an agent's `/` and `@` menus) do not show, and text typed at a password prompt
+is visible in the draft.
 
-Esc on an empty instruction line or selecting a local tab or workspace closes
-the remote view. Text still in the local instruction line is discarded when
-the view closes. **Pairing ▸ Unpair <host>** removes the local credential.
+The draft moves to an instruction line at the bottom when the host reports no
+cursor (bridge older than 1.14.0, or the cursor is outside the mirrored rows)
+or the remote program hides its cursor.
+
+| Key | With a draft | Without a draft |
+|---|---|---|
+| Enter | Sends and submits the draft | Sends Enter |
+| Tab, Shift+Tab | Sends the draft without submitting, then the key | Sends the key |
+| Backspace | Edits the draft | Sent to the remote pane (host 1.14.0 or later) |
+| Arrows | Ignored, so history does not mix with the draft | Sent to the remote pane |
+| Space | Added to the draft | Sent to the remote pane |
+| Ctrl-C | Discards the draft and sends Ctrl-C | Sends Ctrl-C |
+| Esc | Discards the draft | Closes the remote view |
+
+Completion runs in the remote shell. After Tab the draft is empty and the
+completed line belongs to the remote pane, so the next Tab or Enter sends only
+what was typed since. Sent text stays drawn until the mirror changes, for at
+most a second, and the mirror refreshes about every 150 ms during that second.
+Pasted text and text committed by an input method join the draft; line breaks
+are drawn as `↵` but sent unchanged.
+
+Selecting a local tab or workspace also closes the remote view. A draft that
+was not sent is discarded when the view closes. **Pairing ▸ Unpair <host>** removes the local credential.
 
 ## Direct project work and Codex delegation
 
-Paired Mac desktops can optionally grant scoped project access for Codex. See
+Paired Mac desktops can optionally grant an agent full access or scoped project
+access, per peer. See
 [Remote project work](harbor-work.md) for setup, host approvals, and the local
 stdio MCP server.
 
@@ -151,7 +187,7 @@ stdio MCP server.
 | File | Responsibility |
 |---|---|
 | `wezterm-gui/src/harbor_peer.rs` | HMAC HTTP client, clipboard pairing, Tailscale device-id resolution, endpoint order, `paired-desktops.json` |
-| `wezterm-gui/src/overlay/harbor_remote.rs` | Screen overlay; forwards Space, Tab, Shift+Tab, arrows, Escape, Ctrl-C |
+| `wezterm-gui/src/overlay/harbor_remote.rs` | Screen overlay; draws the draft at the remote cursor and forwards allowlisted keys |
 | `wezterm-gui/src/termwindow/harbor_sidebar.rs` | Remote host heading, its error and LAN hint, remote workspace rows |
 | `wezterm-gui/src/termwindow/harbor_pairing.rs` | Pairing menu actions: pairing prompt, clipboard pairing, Tailscale auto-pair toggle, unpair, LAN confirmation |
 | `wezterm-gui/src/overlay/harbor_pairing.rs` | Tailscale device prompt, progress, and result |
@@ -163,6 +199,9 @@ stdio MCP server.
 
 - Pair while both machines are on Tailscale and not the same LAN, then open a
   remote workspace and send Enter.
+- In a remote shell, check that typed text appears right after the prompt, that
+  Japanese input and ⌘V reach the draft, and that Backspace edits a completed
+  line. Against a host older than 1.14.0 the draft must appear at the bottom.
 - In a remote shell, type a partial `cd` path, press Tab, and check the mirrored
   completion before pressing Enter. Click the currently selected local tab
   and verify that its terminal is visible again.

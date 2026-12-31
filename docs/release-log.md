@@ -6,6 +6,133 @@
 
 ---
 
+## 2026-12-31 12:11 — 接続先へ送る大きな要求が途中で切れる問題を修正（GUI）
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `086e3f433`（11:59の配備と今回の変更を含む working tree、dirty あり） |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) |
+| ビルド日時 | 2026-12-31 12:11:12 JST（`wezterm-gui` の生成時刻） |
+| `wezterm-gui`（配置後） | `c4da50b2bd0be5602232672a14779bad02240223be500f49f1eda4b4cf00743a` |
+| `wezterm`（配置後） | `54494ec6d45585f9f3250ad14520f6b68402ec22d7c2d851d04e4b50a3b0f860` |
+| `wezterm-mux-server`（配置後） | `73493c467f45c22a790775a49572cedcd789b7db6ffd78c063e2024df8e90bda` |
+| `strip-ansi-escapes`（配置後） | `c21a574fbbe94ce65059251d11a309d93689c78fe3caf8b7a969ec4eac5d3a6e` |
+| 署名 | ad-hoc (`codesign --force --deep --sign -`)、ステージ先と配置後の `--verify --deep --strict` 双方合格 |
+| 配置日時 | 2026-12-31 12:11:18 JST |
+| 旧バンドル退避先 | `/private/tmp/terminal-harbor-install.uIKpCB/old/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+接続先への要求に `Content-Length` がなく、受け側が最初の読み取り分だけを本文と
+みなしていた。約1.5KB以上の要求が、届き方によって失敗していた。送る側だけの修正で、
+接続先は11:59の版のままで動く。
+
+GUIのHarborテスト199件とリリースビルドが通過した。Full Accessを許可した接続先で、
+コマンド実行、中止、ホーム内のファイルの読み取り、110MiBのファイルの往復（SHA-256一致）、
+上書きの拒否、Codexの確認への返答と会話の継続を確認した。
+
+---
+
+## 2026-12-31 11:59 — ChatGPTアプリ同梱のCodexに対応（GUI、2台に配置）
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `086e3f433`（11:52の配備と今回の変更を含む working tree、dirty あり） |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) |
+| ビルド日時 | 2026-12-31 11:57:52 JST（`wezterm-gui` の生成時刻） |
+| `wezterm-gui`（配置後） | `387b09a2ec6434a4e76a9ae12275ee35e7a5d9d4e07dd74b4e0df5690ba34e40` |
+| `wezterm`（配置後） | `54494ec6d45585f9f3250ad14520f6b68402ec22d7c2d851d04e4b50a3b0f860` |
+| `wezterm-mux-server`（配置後） | `73493c467f45c22a790775a49572cedcd789b7db6ffd78c063e2024df8e90bda` |
+| `strip-ansi-escapes`（配置後） | `c21a574fbbe94ce65059251d11a309d93689c78fe3caf8b7a969ec4eac5d3a6e` |
+| 署名 | ad-hoc (`codesign --force --deep --sign -`)、ステージ先と配置後の `--verify --deep --strict` 双方合格 |
+| 配置日時 | このMac 11:59:03、接続先のMac 12:01:04 JST |
+| 旧バンドル退避先 | このMac `/private/tmp/terminal-harbor-install.C2T20I/old/`、接続先 `/private/tmp/terminal-harbor-install.bXZuFQ/old/`（接続先の従来版は `/private/tmp/terminal-harbor-install.9640MX/old/`） |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+ChatGPTアプリ内のCodexを、ほかに見つからない場合の候補に加えた。接続先のMacには
+11:56:40に11:52の版を入れ、続けてこの版に更新した。
+
+GUIのHarborテスト198件とリリースビルドが通過し、2台ともペイン数は変わらなかった。
+接続先でCodexのサーバーが起動して応答することを確認した。Full Accessは2台ともOffで、
+MCPからの操作は未確認。
+
+---
+
+## 2026-12-31 11:52 — 接続先の表示名をTailscaleのデバイス名に固定（GUI）
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `086e3f433`（10:50の配備と今回の変更を含む working tree、dirty あり） |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) |
+| ビルド日時 | 2026-12-31 11:51:54 JST（`wezterm-gui` の生成時刻） |
+| `wezterm-gui`（配置後） | `a875fe5747b0aa02fd81387307851fa77fbb56d7d5d8ea508792b201c67cca4a` |
+| `wezterm`（配置後） | `54494ec6d45585f9f3250ad14520f6b68402ec22d7c2d851d04e4b50a3b0f860` |
+| `wezterm-mux-server`（配置後） | `73493c467f45c22a790775a49572cedcd789b7db6ffd78c063e2024df8e90bda` |
+| `strip-ansi-escapes`（配置後） | `c21a574fbbe94ce65059251d11a309d93689c78fe3caf8b7a969ec4eac5d3a6e` |
+| 署名 | ad-hoc (`codesign --force --deep --sign -`)、ステージ先と配置後の `--verify --deep --strict` 双方合格 |
+| 配置日時 | 2026-12-31 11:52:01 JST |
+| 旧バンドル退避先 | `/private/tmp/terminal-harbor-install.Ubs7LG/old/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+接続先がIPアドレスだけを返すと、表示名がMacの登録名に戻っていた。このMacの
+`tailscale status` をIPアドレスで照合して補い、最後に分かった名前を保存する。
+
+GUIのHarborテスト198件とリリースビルドが通過した。再起動後もペインは一致し、
+IPアドレスだけを返す実際の接続先がTailscaleのデバイス名で表示されることを確認した。
+
+---
+
+## 2026-12-31 10:50 — ペアリング済みMacへのFull AccessとCodexとのやりとり（GUI・CLI）
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `086e3f433`（前回と今回の変更を含む working tree、dirty あり） |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) |
+| ビルド日時 | 2026-12-31 10:50:21 JST（`wezterm-gui` の生成時刻） |
+| `wezterm-gui`（配置後） | `643e00a033c94d901c1ab93348d85f98bd293500513d3ff14dda4113bbae2497` |
+| `wezterm`（配置後） | `54494ec6d45585f9f3250ad14520f6b68402ec22d7c2d851d04e4b50a3b0f860` |
+| `wezterm-mux-server`（配置後） | `73493c467f45c22a790775a49572cedcd789b7db6ffd78c063e2024df8e90bda` |
+| `strip-ansi-escapes`（配置後） | `c21a574fbbe94ce65059251d11a309d93689c78fe3caf8b7a969ec4eac5d3a6e` |
+| 署名 | ad-hoc (`codesign --force --deep --sign -`)、ステージ先と配置後の `--verify --deep --strict` 双方合格 |
+| 配置日時 | 2026-12-31 10:50:43 JST |
+| 旧バンドル退避先 | `/private/tmp/terminal-harbor-install.MYy0Yb/old/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+接続される側のPairingメニューに、相手ごとの **Full Access**（初期値Off、Tailscale経由の
+ペアリングのみ）を追加した。許可した相手はMCPから任意のコマンド、全ファイルの読み書きと
+転送、Codexへの指示と返答を行える。範囲と注意点は [harbor-work.md](harbor-work.md) を参照。
+このMacは誰にも許可していない。
+
+型チェック、Harborの単体テスト（GUI 197件、CLI 18件、共通 7件）、リリースビルドが通過した。
+実際のCodex（0.179.0）で、確認への返答と会話の継続を確認した。再起動後もペインは一致し、
+bridgeは200を返した。接続先のMacを使った確認は未実施。
+
+---
+
+## 2026-12-30 15:37 — リモート画面の入力をリモートのカーソル位置に表示（GUI、API 1.14.0）
+
+| 項目 | 値 |
+| --- | --- |
+| source commit | `086e3f433`（今回の変更を含む working tree、dirty あり） |
+| toolchain | rustc 1.97.1 (8bab26f4f 2026-07-14) |
+| ビルド日時 | 2026-12-30 15:37:11 JST（`wezterm-gui` の生成時刻） |
+| `wezterm-gui`（配置後） | `ec4d6cf2bccd2de478313ced80222a7ff68241e256baa57b4a1c13fe5cbe1a29` |
+| `wezterm`（配置後） | `8ba82d5b63c7d39c7a9bfaa34f4a824fe47f8b8b53c6f4d910ada000adf671a0` |
+| `wezterm-mux-server`（配置後） | `fca86908fdd5389d25c74b30cfe3a2c9bed8ff57d202a9072802c3f7b56f9c12` |
+| `strip-ansi-escapes`（配置後） | `b2753a921b36cb9e49f824372b5c85268920fa4243f338b86916c417013f5190` |
+| 署名 | ad-hoc (`codesign --force --deep --sign -`)、ステージ先と配置後の `--verify --deep --strict` 双方合格 |
+| 配置日時 | 2026-12-30 15:37:45 JST |
+| 旧バンドル退避先 | `/private/tmp/terminal-harbor-remote-cursor.FoTAXO/old/Terminal Harbor.app` |
+| 必要な再起動方式 | 保持再起動 (`wezterm restart`) |
+
+`/screen` に `cursor`、`/key` に `backspace` を追加し、リモート画面の下書きを相手の
+カーソル位置に描く。IMEで確定した文字列と貼り付けも下書きに入る。接続先が1.14.0より
+古い場合は従来どおり下部に入力する。
+
+型チェック、再起動の単体テスト、GUIのHarborテスト182件、muxのテスト11件、
+リリースビルドが通過した。リモート画面の実機確認は、接続先のMacが未更新のため未実施。
+
+---
+
 ## 2026-12-20 17:32 — リモートのTab補完とローカルタブへの復帰（GUI）
 
 | 項目 | 値 |

@@ -2,6 +2,7 @@
 
 mod codex;
 mod files;
+mod host;
 mod jobs;
 
 use anyhow::{ensure, Context};
@@ -19,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{fs, thread};
 use wezterm_gui_subcommands::harbor_work::{
-    read_frame, socket_path, write_frame, Call, Reply, Request,
+    read_frame, socket_path, write_frame, Call, Reply, Request, HOST_PROJECT,
 };
 
 const CONFIG_FILE: &str = "harbor-work-v1.json";
@@ -67,14 +68,45 @@ fn config() -> anyhow::Result<Config> {
     let mut bytes = Vec::new();
     file.take(64 * 1024 + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 64 * 1024, "Harbor work config is too large");
-    Ok(serde_json::from_slice(&bytes)?)
+    let config: Config = serde_json::from_slice(&bytes)?;
+    ensure!(
+        !config.projects.contains_key(HOST_PROJECT),
+        "the project name \"{HOST_PROJECT}\" is reserved"
+    );
+    Ok(config)
 }
 
 fn peer_allowed(project: &Project, client: &str) -> bool {
     !client.is_empty() && project.clients.iter().any(|id| id == client)
 }
 
+/// The Pairing menu's switch for one peer. Turning it off also stops what that
+/// peer has running.
+pub(crate) fn toggle_full_access(client: &str) {
+    let result = crate::harbor_mobile::toggle_full_access(client);
+    if !crate::harbor_mobile::has_full_access(client) {
+        jobs::cancel_host_jobs(client);
+    }
+    if let Err(err) = result {
+        log::error!("changing full access: {err:#}");
+        wezterm_toast_notification::persistent_toast_notification(
+            "Full access was not saved",
+            "Check the Pairing menu, then try again.",
+        );
+    }
+}
+
 pub(crate) fn dispatch(client: &str, call: Call) -> Reply {
+    let full_access = crate::harbor_mobile::has_full_access(client);
+    if call.project() == Some(HOST_PROJECT) {
+        if !full_access {
+            return Reply::error(
+                "forbidden",
+                "The host has not turned on Full Access for this computer.",
+            );
+        }
+        return host::dispatch(client, call);
+    }
     let Ok(config) = config() else {
         return Reply::error(
             "config_error",
@@ -82,11 +114,17 @@ pub(crate) fn dispatch(client: &str, call: Call) -> Reply {
         );
     };
     let Some(project_name) = call.project() else {
-        let projects: Vec<_> = config.projects.iter().filter(|(_, project)| peer_allowed(project, client))
+        let mut projects: Vec<_> = config.projects.iter().filter(|(_, project)| peer_allowed(project, client))
             .map(|(name, project)| {
                 let commands: Vec<_> = project.commands.keys().collect();
                 json!({"project":name,"write":project.write,"commands":commands,"delegation":project.codex.is_some()})
             }).collect();
+        if full_access {
+            projects.push(json!({
+                "project": HOST_PROJECT, "write": true, "commands": [],
+                "delegation": true, "full_access": true,
+            }));
+        }
         return Reply::success(json!({"projects":projects}));
     };
     let Some(project) = config
@@ -157,8 +195,19 @@ fn dispatch_project(
             return jobs::request_run(client, name, &request_id, &command, spec);
         }
         Call::Delegate {
-            prompt, request_id, ..
+            prompt,
+            request_id,
+            cwd,
+            thread,
+            access,
+            ..
         } => {
+            if cwd.is_some() || thread.is_some() || access.is_some() {
+                return Ok(Reply::error(
+                    "forbidden",
+                    "Choosing a directory, thread, or access needs the \"host\" project.",
+                ));
+            }
             ensure!(
                 !prompt.trim().is_empty() && prompt.len() <= 32 * 1024,
                 "invalid prompt"
@@ -170,9 +219,32 @@ fn dispatch_project(
         }
         Call::Status { id, .. } => return jobs::status(client, name, &id),
         Call::Cancel { id, .. } => return jobs::cancel(client, name, &id),
-        Call::Projects => unreachable!("project calls are dispatched separately"),
+        Call::Projects
+        | Call::Reply { .. }
+        | Call::Exec { .. }
+        | Call::GetChunk { .. }
+        | Call::PutBegin { .. }
+        | Call::PutChunk { .. }
+        | Call::PutCommit { .. } => {
+            return Ok(Reply::error(
+                "forbidden",
+                "This operation needs the \"host\" project.",
+            ))
+        }
     };
     Ok(Reply::success(result))
+}
+
+/// A host from before full access either cannot parse the call or looks for a
+/// configured project named "host".
+fn explain_old_host(call: &Call, reply: Reply) -> Reply {
+    if call.needs_full_access() && !reply.ok && reply.result["code"] == "invalid_request" {
+        return Reply::error(
+            "unsupported_peer",
+            "Update Terminal Harbor on the paired desktop.",
+        );
+    }
+    reply
 }
 
 fn local_call(request: Request) -> Reply {
@@ -187,6 +259,7 @@ fn local_call(request: Request) -> Reply {
         Request::Approve { id } => jobs::approve(&id),
         Request::Reject { id } => jobs::reject(&id),
         Request::Remote { peer, call } => crate::harbor_peer::call_work(&peer, &call)
+            .map(|reply| explain_old_host(&call, reply))
             .unwrap_or_else(|_| Reply::error("unavailable", "The paired Harbor did not complete the request. Check connectivity and status before retrying.")),
     }
 }

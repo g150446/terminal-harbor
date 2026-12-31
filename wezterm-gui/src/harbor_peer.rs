@@ -27,6 +27,7 @@ use window::WindowOps;
 const PAIR_TIMEOUT: Duration = Duration::from_secs(3);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
+const MAX_CURSOR_COL: usize = 4096;
 
 static POLLER_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -75,6 +76,10 @@ struct PersistedPeer {
     device_name: String,
     #[serde(default)]
     host_name: String,
+    /// Last Tailscale device name seen for this peer. Hosts that cannot query
+    /// their own Tailscale status send endpoints without it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    tailscale_name: String,
     #[serde(default)]
     endpoints: Vec<PeerEndpoint>,
     #[serde(default)]
@@ -95,6 +100,22 @@ pub struct RemoteWorkspace {
     pub directory: String,
     pub activity: WorkspaceActivity,
     pub selected: bool,
+}
+
+/// Zero-based position relative to the first line of `RemoteScreen::text`,
+/// with `col` in terminal cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct RemoteCursor {
+    pub row: usize,
+    pub col: usize,
+    pub visible: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteScreen {
+    pub text: String,
+    /// `None` for hosts older than bridge 1.14.0.
+    pub cursor: Option<RemoteCursor>,
 }
 
 #[derive(Clone, Debug)]
@@ -381,8 +402,11 @@ fn send_request(
         request.header("X-Harbor-Client-Id", client_id);
     }
     if !body.is_empty() {
+        // http_req does not add the length. Without it the host treats the
+        // bytes of its first read as the whole body.
         request
             .header("Content-Type", "application/json")
+            .header("Content-Length", &body.len())
             .body(body);
     }
     let mut writer = Vec::new();
@@ -507,18 +531,25 @@ fn parse_workspaces(value: &serde_json::Value) -> Vec<RemoteWorkspace> {
 
 /// What the Pairing menu shows per peer. The poller notifies on every
 /// refresh, so the menubar is rebuilt only when this changes.
-fn menu_signature() -> Vec<(String, String, bool)> {
+type MenuEntry = (String, String, bool);
+
+fn menu_signature() -> Vec<MenuEntry> {
     let mut signature: Vec<_> = snapshot()
         .into_iter()
         .map(|peer| (peer.server_id, peer.label, peer.needs_lan_confirm))
         .collect();
+    signature.extend(
+        harbor_mobile::incoming_desktops()
+            .into_iter()
+            .map(|peer| (peer.client_id, peer.name, peer.full_access)),
+    );
     signature.sort();
     signature
 }
 
-static MENU_SIGNATURE: Mutex<Vec<(String, String, bool)>> = Mutex::new(Vec::new());
+static MENU_SIGNATURE: Mutex<Vec<MenuEntry>> = Mutex::new(Vec::new());
 
-fn notify_sidebar() {
+pub(crate) fn notify_sidebar() {
     promise::spawn::spawn_into_main_thread(async {
         let signature = menu_signature();
         let changed = {
@@ -599,10 +630,11 @@ fn tailscale_label(endpoint: &PeerEndpoint) -> Option<String> {
         return None;
     }
     let url = url::Url::parse(&endpoint.url).ok()?;
-    let host = url
-        .domain()?
-        .trim_end_matches('.')
-        .strip_suffix(".ts.net")?;
+    magicdns_label(url.domain()?)
+}
+
+fn magicdns_label(dns_name: &str) -> Option<String> {
+    let host = dns_name.trim_end_matches('.').strip_suffix(".ts.net")?;
     let (name, tailnet) = host.split_once('.')?;
     if name.is_empty() || tailnet.is_empty() || tailnet.contains('.') {
         return None;
@@ -610,10 +642,65 @@ fn tailscale_label(endpoint: &PeerEndpoint) -> Option<String> {
     Some(name.to_string())
 }
 
+/// The name this computer's own Tailscale gives to a peer's address.
+fn tailscale_name_by_address(
+    endpoints: &[PeerEndpoint],
+    snapshot: &TailscaleSnapshot,
+) -> Option<String> {
+    endpoints
+        .iter()
+        .filter(|endpoint| endpoint.kind == "tailscale_direct")
+        .filter_map(|endpoint| {
+            let url = url::Url::parse(&endpoint.url).ok()?;
+            let ip = match url.host()? {
+                url::Host::Ipv4(ip) => ip.to_string(),
+                url::Host::Ipv6(ip) => ip.to_string(),
+                url::Host::Domain(_) => return None,
+            };
+            let node = snapshot.peers.iter().find(|node| node.ips.contains(&ip))?;
+            magicdns_label(&node.dns_name)
+        })
+        .next()
+}
+
+/// `tailscale status` starts a process, so peers polled every few seconds
+/// share one result.
+fn recent_tailscale_snapshot() -> Option<TailscaleSnapshot> {
+    const TTL: Duration = Duration::from_secs(60);
+    static CACHE: Mutex<Option<(Instant, Option<TailscaleSnapshot>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock();
+    if let Some((read_at, snapshot)) = cache.as_ref() {
+        if read_at.elapsed() < TTL {
+            return snapshot.clone();
+        }
+    }
+    let snapshot = harbor_mobile::tailscale_snapshot();
+    *cache = Some((Instant::now(), snapshot.clone()));
+    snapshot
+}
+
+/// Keep the known name when neither side can report one right now.
+fn remember_tailscale_name(
+    peer: &mut PersistedPeer,
+    snapshot: impl FnOnce() -> Option<TailscaleSnapshot>,
+) {
+    let name = peer
+        .endpoints
+        .iter()
+        .find_map(tailscale_label)
+        .or_else(|| tailscale_name_by_address(&peer.endpoints, &snapshot()?));
+    if let Some(name) = name {
+        peer.tailscale_name = name;
+    }
+}
+
 fn peer_label_from(peer: &PersistedPeer) -> String {
     // Signed session endpoints carry the MagicDNS name even when we use an IP.
     if let Some(label) = peer.endpoints.iter().find_map(tailscale_label) {
         return label;
+    }
+    if !peer.tailscale_name.is_empty() {
+        return peer.tailscale_name.clone();
     }
     let name = peer.device_name.trim();
     if !name.is_empty() {
@@ -719,6 +806,7 @@ fn pair_from_uri_inner(raw: &str) -> anyhow::Result<()> {
         secret: URL_SAFE_NO_PAD.encode(&key),
         device_name: String::new(),
         host_name: String::new(),
+        tailscale_name: String::new(),
         endpoints,
         last_successful_url: Some(connected_endpoint.url.clone()),
         allow_lan_fallback,
@@ -997,6 +1085,7 @@ fn pair_from_tailscale_id_inner(raw: &str) -> anyhow::Result<()> {
         secret: URL_SAFE_NO_PAD.encode(&key),
         device_name: String::new(),
         host_name: String::new(),
+        tailscale_name: String::new(),
         endpoints: persisted_endpoints,
         last_successful_url: Some(connected_endpoint.url.clone()),
         allow_lan_fallback: false,
@@ -1147,6 +1236,7 @@ pub(crate) fn refresh_peer(server_id: &str) {
         },
         Err(err) => live.error = Some(user_error(err)),
     }
+    remember_tailscale_name(&mut live.persisted, recent_tailscale_snapshot);
     {
         let mut inner = INNER.lock();
         if let Some(existing) = inner.peers.get_mut(server_id) {
@@ -1257,7 +1347,27 @@ pub fn send_key(server_id: &str, workspace_id: &str, key: &str) -> anyhow::Resul
     )
 }
 
-pub fn fetch_screen(server_id: &str, workspace_id: &str, lines: u32) -> anyhow::Result<String> {
+/// Callers pad the screen out to the cursor, so a position the host could not
+/// have produced for this request is dropped rather than trusted.
+fn parse_screen(json: &serde_json::Value, lines: u32) -> RemoteScreen {
+    RemoteScreen {
+        text: json
+            .get("text")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string(),
+        cursor: json
+            .get("cursor")
+            .and_then(|value| RemoteCursor::deserialize(value).ok())
+            .filter(|cursor| cursor.row < lines as usize && cursor.col <= MAX_CURSOR_COL),
+    }
+}
+
+pub fn fetch_screen(
+    server_id: &str,
+    workspace_id: &str,
+    lines: u32,
+) -> anyhow::Result<RemoteScreen> {
     let peer = {
         let inner = INNER.lock();
         inner
@@ -1280,12 +1390,7 @@ pub fn fetch_screen(server_id: &str, workspace_id: &str, lines: u32) -> anyhow::
         REQUEST_TIMEOUT,
     )?;
     require_ok(&response, "Screen")?;
-    let json = parse_json_map(&response.body)?;
-    Ok(json
-        .get("text")
-        .and_then(|value| value.as_str())
-        .unwrap_or("")
-        .to_string())
+    Ok(parse_screen(&parse_json_map(&response.body)?, lines))
 }
 
 fn call_workspace(server_id: &str, path: &str, body: &[u8], method: Method) -> anyhow::Result<()> {
@@ -1412,6 +1517,30 @@ pub fn endpoint_order_for_tests(endpoints: &[PeerEndpoint], last: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_cursor_is_optional_and_bounded_by_the_request() {
+        let parse = |json| parse_screen(&json, 80);
+        let old_host = parse(serde_json::json!({"text": "$"}));
+        assert_eq!((old_host.text.as_str(), old_host.cursor), ("$", None));
+        let cursor = |row: u64, col: u64| {
+            parse(serde_json::json!({
+                "text": "$",
+                "cursor": {"row": row, "col": col, "visible": true}
+            }))
+            .cursor
+        };
+        assert_eq!(
+            cursor(79, 2),
+            Some(RemoteCursor {
+                row: 79,
+                col: 2,
+                visible: true
+            })
+        );
+        assert_eq!(cursor(80, 2), None);
+        assert_eq!(cursor(0, u64::MAX), None);
+    }
 
     #[test]
     fn only_follow_a_created_workspace_with_a_valid_id() {
@@ -1550,6 +1679,82 @@ mod tests {
             kind: "tailscale_https".into(),
             url: "https://renamed.example.ts.net".into(),
         }];
+        assert_eq!(peer_label_from(&peer), "renamed");
+    }
+
+    #[test]
+    fn requests_state_their_body_length() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let body = vec![b'x'; 300 * 1024];
+        let expected = body.len();
+        let host = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0; 8192];
+            let head = loop {
+                let read = stream.read(&mut buf).unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&buf[..read]);
+                if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
+                    break end;
+                }
+            };
+            let headers = String::from_utf8(request[..head].to_vec()).unwrap();
+            while request.len() < head + 4 + expected {
+                let read = stream.read(&mut buf).unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&buf[..read]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            headers
+        });
+        let timeout = Duration::from_secs(5);
+        let reply = send_request(Method::POST, &base, "/", &body, None, None, timeout).unwrap();
+        assert_eq!(reply.status, 200);
+        assert!(host
+            .join()
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains(&format!("content-length: {expected}")));
+    }
+
+    #[test]
+    fn peer_label_survives_a_host_that_only_sends_addresses() {
+        let mut peer: PersistedPeer = serde_json::from_value(serde_json::json!({
+            "server_id": "server", "client_id": "client", "secret": "",
+            "device_name": "作業用 Mac",
+            "endpoints": [{"kind":"tailscale_direct", "url":"http://100.64.0.20:7780"}]
+        }))
+        .unwrap();
+        let snapshot = |dns_name: &str, ip: &str| {
+            harbor_mobile::tailscale_snapshot_from_status(&serde_json::json!({
+                "BackendState": "Running",
+                "Peer": {"key": {
+                    "ID": "node", "HostName": "other-name", "DNSName": dns_name,
+                    "UserID": 1, "TailscaleIPs": [ip]
+                }}
+            }))
+        };
+        remember_tailscale_name(&mut peer, || {
+            Some(snapshot("someone.example.ts.net.", "100.64.0.99"))
+        });
+        assert_eq!(peer_label_from(&peer), "作業用 Mac");
+        remember_tailscale_name(&mut peer, || {
+            Some(snapshot("studio.example.ts.net.", "100.64.0.20"))
+        });
+        assert_eq!(peer_label_from(&peer), "studio");
+        remember_tailscale_name(&mut peer, || None);
+        assert_eq!(peer_label_from(&peer), "studio");
+        remember_tailscale_name(&mut peer, || {
+            Some(snapshot("renamed.example.ts.net.", "100.64.0.20"))
+        });
         assert_eq!(peer_label_from(&peer), "renamed");
     }
 

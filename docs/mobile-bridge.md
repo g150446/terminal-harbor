@@ -111,8 +111,8 @@ desktop-only `POST /v1/desktop/work` route is documented in
 | DELETE | `/v1/workspaces/{id}/tabs/{tabId}` | Confirmed close of a non-final tab and all panes |
 | POST | `/v1/workspaces/{id}/activate` | Switch active workspace |
 | POST | `/v1/workspaces/{id}/instruction` | Body `{text, submit=true}` |
-| POST | `/v1/workspaces/{id}/key` | Send an allowlisted terminal key (`left`, `right`, `up`, `down`, `escape`, `ctrl-c`, `space`, `tab`, `shift-tab`) |
-| GET | `/v1/workspaces/{id}/screen?lines=N` | Screen mirror with plain `text`, palette-resolved color `runs`, and explicit `truncated` state, N=1..20000, default 60 |
+| POST | `/v1/workspaces/{id}/key` | Send an allowlisted terminal key (`left`, `right`, `up`, `down`, `escape`, `ctrl-c`, `space`, `tab`, `shift-tab`, `backspace`) |
+| GET | `/v1/workspaces/{id}/screen?lines=N` | Screen mirror with plain `text`, palette-resolved color `runs`, and explicit `truncated` state, and an optional `cursor`, N=1..20000, default 60 |
 | GET | `/v1/workspaces/{id}/plan` | The agent's exact plan file, read whole and never screen-derived; `available: false` with a `reason` when there is none (see [`agent-plans.md`](agent-plans.md)) |
 | GET | `/v1/workspaces/{id}/transcript?limit=N&before=C` | A page of the agent conversation from its own session log, never screen-derived; paged backwards with opaque cursors (see [`agent-transcripts.md`](agent-transcripts.md)) |
 | POST | `/v1/workspaces/{id}/g2-view` | Filtered live output or an OpenRouter waiting-state summary for Even G2 |
@@ -267,6 +267,15 @@ cursors that carry no path or id. Older bridges answer `404`. The full contract,
 session matching for Claude Code and Codex, and the privacy rules are in
 [`agent-transcripts.md`](agent-transcripts.md).
 
+API version 1.14.0 adds `backspace` to `/key` and an optional
+`cursor: {"row", "col", "visible"}` to `/screen`. Both positions are zero-based:
+`row` counts from the first line of the returned `text`, after leading blank
+rows are dropped, and `col` counts terminal cells. Either may lie past the end
+of `text`, whose trailing blanks are trimmed. The field is omitted when the
+cursor is outside the returned rows. The cursor comes from the GUI's cached pane
+state while the rows are fetched from the mux, so the two can briefly disagree.
+The Mac-to-Mac overlay uses it to place typed text.
+
 ### Screen endpoint implementation
 
 Workspace id → mux workspace → window → active tab → active pane. For GUI-side
@@ -299,7 +308,8 @@ send navigation keys to harvest them.
 
 Response: `{"text": ..., "lines": N, "truncated": bool, "alt_screen": bool,
 "foreground": "#rrggbb", "background": "#rrggbb",
-"runs": [{"n": ..., "fg": "...", "bg": "..."}, ...]}`.
+"runs": [{"n": ..., "fg": "...", "bg": "..."}, ...],
+"cursor": {"row": N, "col": N, "visible": bool}}`.
 `runs` cover every Unicode scalar in `text`; omitted `fg`/`bg` mean the
 defaults. Speech hints still use the plain `pane_text` path.
 All mux access goes through `run_on_main` (see below).
@@ -358,7 +368,7 @@ then `window.set_window_position(ScreenPoint)` is applied post-creation.
 | `wezterm-gui/src/harbor_plan.rs` | `/plan` resolver: provider interface, Claude plan-file lookup and path validation |
 | `wezterm-gui-subcommands/src/harbor_agent_session.rs` | Per-pane agent session records shared by the hook CLI and the GUI |
 | `wezterm/src/harbor_agent_hooks.rs` | `wezterm agent-session` hook commands and the opt-in hook installer |
-| `wezterm-gui/src/overlay/harbor_remote.rs` | Remote workspace overlay (screen poll, instruction, allowlisted keys) |
+| `wezterm-gui/src/overlay/harbor_remote.rs` | Remote workspace overlay (screen poll, draft at the remote cursor, allowlisted keys) |
 | `wezterm-gui/src/commands.rs` | **Pairing** menu items (`HarborPairMobile`, `HarborNewMobilePairQr`, `HarborCopyMobilePairUri`, …) |
 | `wezterm-gui/src/termwindow/harbor_pairing.rs` | Pairing menu actions; opens QR + copies URI, notifications |
 | `wezterm-gui/src/termwindow/mod.rs` | Dispatches pairing key assignments; window centering in `new_window` |

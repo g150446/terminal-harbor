@@ -33,6 +33,13 @@ impl crate::TermWindow {
                 crate::harbor_mobile::toggle_tailnet_pairing();
                 crate::commands::CommandDef::recreate_menubar(&config::configuration());
             }
+            KeyAssignment::HarborToggleFullAccess(client_id) => {
+                #[cfg(target_os = "macos")]
+                crate::harbor_work::toggle_full_access(client_id);
+                #[cfg(not(target_os = "macos"))]
+                let _ = client_id;
+                crate::commands::CommandDef::recreate_menubar(&config::configuration());
+            }
             KeyAssignment::HarborUnpairPeer(server_id) => {
                 crate::harbor_peer::unpair(server_id);
             }

@@ -30,6 +30,7 @@ procinfo.workspace = true
 serde.workspace = true
 dirs-next.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 shell-words.workspace = true
 smol.workspace = true
 tabout.workspace = true
@@ -39,6 +40,7 @@ termwiz.workspace = true
 textwrap.workspace  =true
 umask.workspace = true
 url.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 wezterm-client.workspace = true
 wezterm-gui-subcommands.workspace = true
 wezterm-term.workspace = true

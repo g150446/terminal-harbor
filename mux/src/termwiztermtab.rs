@@ -85,13 +85,37 @@ impl Domain for TermWizTerminalDomain {
     }
 }
 
+/// Text committed by an IME and `SendString` reach a pane through its writer
+/// rather than `key_down`. There is no PTY here, so hand it to the applet as
+/// a paste.
+struct InputWriter {
+    input_tx: Sender<InputEvent>,
+}
+
+impl Write for InputWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let text = std::str::from_utf8(buf)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+        if !text.is_empty() {
+            self.input_tx
+                .send(InputEvent::Paste(text.to_string()))
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 pub struct TermWizTerminalPane {
     pane_id: PaneId,
     domain_id: DomainId,
     terminal: Mutex<wezterm_term::Terminal>,
     input_tx: Sender<InputEvent>,
     dead: Mutex<bool>,
-    writer: Mutex<Vec<u8>>,
+    writer: Mutex<InputWriter>,
     render_rx: FileDescriptor,
 }
 
@@ -117,7 +141,9 @@ impl TermWizTerminalPane {
             pane_id,
             domain_id,
             terminal,
-            writer: Mutex::new(Vec::new()),
+            writer: Mutex::new(InputWriter {
+                input_tx: input_tx.clone(),
+            }),
             render_rx,
             input_tx,
             dead: Mutex::new(false),
@@ -583,4 +609,22 @@ pub async fn run<
     .detach();
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_written_to_the_pane_reaches_the_applet() {
+        let (input_tx, input_rx) = channel();
+        let mut writer = InputWriter { input_tx };
+        writer.write_all("日本語".as_bytes()).unwrap();
+        assert_eq!(
+            input_rx.try_recv().unwrap(),
+            InputEvent::Paste("日本語".to_string())
+        );
+        drop(input_rx);
+        assert!(writer.write_all(b"closed").is_err());
+    }
 }
