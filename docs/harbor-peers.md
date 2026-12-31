@@ -106,6 +106,12 @@ labels, or their LAN-confirmation state changes.
 
 Mutual access is two pairings: each machine is a client of the other.
 
+### Removing a desktop that can control this one
+
+**Pairing ▸ Unpair <name>** on the controlling Mac only forgets its own copy of
+the credential. To revoke it, use **Pairing ▸ Paired Devices…** on the Mac being
+controlled; see [mobile-bridge.md](mobile-bridge.md#paired-devices).
+
 ### Keeping one Mac out of reach
 
 To control other Macs from a main Mac without letting them in, keep **Tailscale

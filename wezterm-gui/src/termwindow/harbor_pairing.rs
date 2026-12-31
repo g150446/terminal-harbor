@@ -1,7 +1,8 @@
 //! Pairing actions behind the Pairing menu.
 
-use crate::overlay::{harbor_pairing, start_overlay};
+use crate::overlay::{harbor_devices, harbor_pairing, start_overlay};
 use config::keyassignment::KeyAssignment;
+use mux::termwiztermtab::TermWizTerminal;
 use mux::Mux;
 use wezterm_toast_notification::persistent_toast_notification;
 use window::WindowOps;
@@ -28,7 +29,12 @@ impl crate::TermWindow {
                 crate::harbor_peer::pair_from_text,
                 "Tailscale device id",
             ),
-            KeyAssignment::HarborPairPeerTailscale => self.harbor_show_tailscale_pairing(),
+            KeyAssignment::HarborPairPeerTailscale => {
+                self.harbor_show_pairing_overlay(harbor_pairing::show)
+            }
+            KeyAssignment::HarborShowPairedDevices => {
+                self.harbor_show_pairing_overlay(harbor_devices::show)
+            }
             KeyAssignment::HarborToggleTailnetPair => {
                 crate::harbor_mobile::toggle_tailnet_pairing();
                 crate::commands::CommandDef::recreate_menubar(&config::configuration());
@@ -51,7 +57,7 @@ impl crate::TermWindow {
         true
     }
 
-    fn harbor_show_tailscale_pairing(&mut self) {
+    fn harbor_show_pairing_overlay(&mut self, show: fn(TermWizTerminal) -> anyhow::Result<()>) {
         let Some(tab) = Mux::get().get_active_tab_for_window(self.mux_window_id) else {
             return;
         };
@@ -60,7 +66,7 @@ impl crate::TermWindow {
             return;
         }
 
-        let (overlay, future) = start_overlay(self, &tab, |_, term| harbor_pairing::show(term));
+        let (overlay, future) = start_overlay(self, &tab, move |_, term| show(term));
         self.assign_overlay(tab_id, overlay);
         self.tab_state(tab_id).harbor_pairing_overlay = true;
         promise::spawn::spawn(future).detach();

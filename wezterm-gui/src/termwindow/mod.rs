@@ -3173,6 +3173,7 @@ impl TermWindow {
             | HarborPairPeerTailscaleFromClipboard
             | HarborPairPeerTailscale
             | HarborToggleTailnetPair
+            | HarborShowPairedDevices
             | HarborToggleFullAccess(_)
             | HarborUnpairPeer(_)
             | HarborConfirmLanFallback(_) => {

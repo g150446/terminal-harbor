@@ -646,9 +646,17 @@ pub fn report(id: &str, output: &str, activity: Option<String>) -> anyhow::Resul
 
 /// Stop everything a peer started with full access.
 pub fn cancel_host_jobs(client: &str) {
+    cancel_jobs(|job| job.client == client && job.project == HOST_PROJECT);
+}
+
+pub fn cancel_client_jobs(client: &str) {
+    cancel_jobs(|job| job.client == client);
+}
+
+fn cancel_jobs(matches: impl Fn(&Job) -> bool) {
     let _ = with_journal(|journal| {
         for job in journal.jobs.values_mut() {
-            if job.client == client && job.project == HOST_PROJECT && job.state.active() {
+            if matches(job) && job.state.active() {
                 job.cancel.store(true, Ordering::Release);
             }
         }

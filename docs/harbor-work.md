@@ -113,8 +113,9 @@ reserved.
    }
    ```
 
-   Harbor reloads the grants for each request. Change the grant or unpair the
-   desktop to revoke future access. Cancel any existing jobs separately.
+   Harbor reloads the grants for each request. Change the grant to
+   revoke future access, and cancel any existing jobs separately. Removing the
+   desktop under **Pairing ▸ Paired Devices…** does both.
 
 ## Initiating Mac
 

@@ -81,6 +81,28 @@ struct DeviceRecord {
     /// peers whose identity Tailscale vouched for; see `granted_full_access`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     full_access: bool,
+    /// When this device last signed a request, to within
+    /// `LAST_USED_GRANULARITY_SECS`. Absent until it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_used: Option<u64>,
+}
+
+/// Phones poll every few seconds, so the last use is saved this coarsely to
+/// keep polling from rewriting the device file.
+const LAST_USED_GRANULARITY_SECS: u64 = 600;
+
+impl DeviceRecord {
+    /// Note a use, and say whether the record changed.
+    fn mark_used(&mut self, now: u64) -> bool {
+        let stale = self
+            .last_used
+            .map(|used| now.abs_diff(used) >= LAST_USED_GRANULARITY_SECS)
+            .unwrap_or(true);
+        if stale {
+            self.last_used = Some(now);
+        }
+        stale
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -922,6 +944,7 @@ fn authenticate_hmac(
         .devices
         .values()
         .find(|record| record.client_id == client_id)?;
+    let token = record.token.clone();
     let key = device_key(record)?;
     let canonical = canonical_request(method, path, timestamp, &nonce, body);
     let mut mac = Hmac::<Sha256>::new_from_slice(&key).ok()?;
@@ -950,6 +973,7 @@ fn authenticate_hmac(
     while inner.replay_nonces.len() > 4096 {
         inner.replay_nonces.pop_front();
     }
+    note_device_use(&mut inner, &token);
     Some(RequestAuth::Hmac {
         client_id,
         response: HmacResponseAuth {
@@ -976,11 +1000,23 @@ fn authenticate(
                 .or_else(|| value.strip_prefix("bearer "))
         })?
         .trim();
-    let inner = INNER.lock();
-    let record = inner.devices.get(token)?;
-    Some(RequestAuth::Legacy {
-        client_id: record.client_id.clone(),
-    })
+    let mut inner = INNER.lock();
+    let client_id = inner.devices.get(token)?.client_id.clone();
+    note_device_use(&mut inner, token);
+    Some(RequestAuth::Legacy { client_id })
+}
+
+fn note_device_use(inner: &mut BridgeInner, token: &str) {
+    let changed = inner
+        .devices
+        .get_mut(token)
+        .map(|device| device.mark_used(now_unix()))
+        .unwrap_or(false);
+    if changed {
+        if let Err(err) = save_devices(inner) {
+            log::error!("saving the last use of a paired device: {err:#}");
+        }
+    }
 }
 
 fn handle_client(mut stream: TcpStream) -> anyhow::Result<()> {
@@ -1637,6 +1673,85 @@ pub(crate) fn incoming_desktops() -> Vec<IncomingDesktop> {
     peers
 }
 
+/// A device that holds a credential for this computer.
+#[derive(Clone, Debug)]
+pub(crate) struct PairedDevice {
+    /// Names the record without exposing its credential. Client ids are chosen
+    /// by the devices, so they may repeat.
+    pub key: String,
+    pub name: String,
+    pub created_at: u64,
+    pub last_used: Option<u64>,
+    pub tailscale: bool,
+    /// Signs in with the bearer token that older apps used.
+    pub legacy: bool,
+    pub full_access: bool,
+}
+
+/// Every pairing, the most recently used or paired first.
+pub(crate) fn paired_devices() -> Vec<PairedDevice> {
+    let inner = INNER.lock();
+    let mut devices: Vec<_> = inner
+        .devices
+        .iter()
+        .map(|(token, device)| PairedDevice {
+            key: sha256_hex(token.as_bytes()),
+            name: device.name.chars().filter(|c| !c.is_control()).collect(),
+            created_at: device.created_at,
+            last_used: device.last_used,
+            tailscale: device.tailscale_id.is_some(),
+            legacy: device.auth_version < 2,
+            full_access: granted_full_access(inner.devices.values(), &device.client_id),
+        })
+        .collect();
+    devices.sort_by(|a, b| {
+        (b.last_used, b.created_at, &b.key).cmp(&(a.last_used, a.created_at, &a.key))
+    });
+    devices
+}
+
+/// Take the named records out and return them. `only_unused` spares a device
+/// that connected after the list was drawn.
+fn take_devices(
+    devices: &mut HashMap<String, DeviceRecord>,
+    keys: &[String],
+    only_unused: bool,
+) -> Vec<DeviceRecord> {
+    let tokens: Vec<String> = devices
+        .iter()
+        .filter(|(token, device)| {
+            keys.contains(&sha256_hex(token.as_bytes()))
+                && !(only_unused && device.last_used.is_some())
+        })
+        .map(|(token, _)| token.clone())
+        .collect();
+    tokens
+        .iter()
+        .filter_map(|token| devices.remove(token))
+        .collect()
+}
+
+/// Revoke pairings and return how many went. They stop working at once even if
+/// saving fails; the error says that a restart would bring them back.
+pub(crate) fn remove_paired_devices(keys: &[String], only_unused: bool) -> anyhow::Result<usize> {
+    let (removed, saved) = {
+        let mut inner = INNER.lock();
+        let removed = take_devices(&mut inner.devices, keys, only_unused);
+        let saved = save_devices(&inner);
+        (removed, saved)
+    };
+    #[cfg(target_os = "macos")]
+    for device in &removed {
+        crate::harbor_work::pairing_removed(&device.client_id);
+    }
+    // The menu lists each desktop that can be given Full Access.
+    promise::spawn::spawn_into_main_thread(async {
+        crate::commands::CommandDef::recreate_menubar(&config::configuration());
+    })
+    .detach();
+    saved.map(|()| removed.len())
+}
+
 /// Flip full access for one peer and return the new state. A grant that could
 /// not be saved is undone; a revocation applies at once even if saving failed,
 /// and the error tells the owner that a restart would bring the grant back.
@@ -1788,6 +1903,7 @@ fn mint_device_credential(
         auth_version: 2,
         tailscale_id: tailscale_id.map(str::to_string),
         full_access: false,
+        last_used: None,
     };
     if let Some(node_id) = tailscale_id {
         // Re-pairing the same tailnet node replaces its credential instead of
@@ -2012,6 +2128,7 @@ fn pair(raw_path: &str, headers: &HashMap<String, String>, body: &[u8]) -> HttpR
         auth_version,
         tailscale_id: None,
         full_access: false,
+        last_used: None,
     };
     inner.devices.insert(stored_secret.clone(), record);
     if let Err(err) = save_devices(&inner) {
@@ -3828,6 +3945,41 @@ mod tests {
         assert!(!serde_json::to_string(&record)
             .unwrap()
             .contains("full_access"));
+    }
+
+    #[test]
+    fn device_use_is_recorded_coarsely_and_optional_on_disk() {
+        let mut device: DeviceRecord =
+            serde_json::from_str(r#"{"token":"t","name":"Phone","created_at":1}"#).unwrap();
+        assert_eq!(device.last_used, None);
+        assert!(!serde_json::to_string(&device)
+            .unwrap()
+            .contains("last_used"));
+        assert!(device.mark_used(1000));
+        assert!(!device.mark_used(1000 + LAST_USED_GRANULARITY_SECS - 1));
+        assert_eq!(device.last_used, Some(1000));
+        assert!(device.mark_used(1000 + LAST_USED_GRANULARITY_SECS));
+        // A clock that was set back must not freeze the record in the future.
+        assert!(device.mark_used(5));
+        assert_eq!(device.last_used, Some(5));
+    }
+
+    #[test]
+    fn removing_devices_takes_only_the_named_records() {
+        let mut devices: HashMap<String, DeviceRecord> = ["a", "b", "c"]
+            .iter()
+            .map(|token| {
+                let mut record = full_access_record("same-client", false, false);
+                record.token = token.to_string();
+                (token.to_string(), record)
+            })
+            .collect();
+        devices.get_mut("b").unwrap().last_used = Some(1);
+        let keys = [sha256_hex(b"a"), sha256_hex(b"b")];
+        assert_eq!(take_devices(&mut devices, &keys, true).len(), 1);
+        assert!(!devices.contains_key("a") && devices.contains_key("b"));
+        assert_eq!(take_devices(&mut devices, &keys, false).len(), 1);
+        assert_eq!(devices.keys().collect::<Vec<_>>(), ["c"]);
     }
 
     #[test]

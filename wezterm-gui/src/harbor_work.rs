@@ -96,6 +96,11 @@ pub(crate) fn toggle_full_access(client: &str) {
     }
 }
 
+/// Stop everything a peer has running once its pairing is gone.
+pub(crate) fn pairing_removed(client: &str) {
+    jobs::cancel_client_jobs(client);
+}
+
 pub(crate) fn dispatch(client: &str, call: Call) -> Reply {
     let full_access = crate::harbor_mobile::has_full_access(client);
     if call.project() == Some(HOST_PROJECT) {

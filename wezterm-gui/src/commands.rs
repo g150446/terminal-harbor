@@ -1734,6 +1734,14 @@ pub fn derive_command_from_key_assignment(action: &KeyAssignment) -> Option<Comm
             menubar: &["Pairing"],
             icon: Some("md_lock_open_variant"),
         },
+        HarborShowPairedDevices => CommandDef {
+            brief: "Paired Devices…".into(),
+            doc: "Lists the devices that can use this computer, and removes them".into(),
+            keys: vec![],
+            args: &[],
+            menubar: &["Pairing"],
+            icon: Some("md_devices"),
+        },
         HarborToggleFullAccess(client_id) => {
             let peer = crate::harbor_mobile::incoming_desktops()
                 .into_iter()
@@ -2378,6 +2386,7 @@ fn compute_default_actions() -> Vec<KeyAssignment> {
         HarborPairPeerFromClipboard,
         HarborPairPeerTailscale,
         HarborToggleTailnetPair,
+        HarborShowPairedDevices,
         ActivateLastTab,
         ShowLauncher,
         ShowTabNavigator,

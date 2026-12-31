@@ -82,6 +82,27 @@ bearer tokens. Do not print either file in logs or attach it to bug reports.
 `state_dir()` = `dirs_next::data_dir()/terminal-harbor`
 (macOS: `~/Library/Application Support/terminal-harbor`).
 
+### Paired devices
+
+**Pairing ▸ Paired Devices…** lists every device that holds a credential for
+this computer: name, pairing date, last use, whether it paired by code or over
+Tailscale, and whether it has Full Access. "Old sign-in" marks a device that
+still uses the bearer token of early apps. Type to filter by name. Enter or a
+click opens the removal choices, and each removal asks for confirmation.
+
+- Removing a pairing revokes it at once and stops the MCP jobs that device has
+  running. The device must pair again to come back.
+- Pairing again by code adds a record instead of replacing the old one, so
+  copies pile up. The second choice removes the older pairings with the same
+  name that have no recorded use. It never takes one that has been used or that
+  holds Full Access.
+- `last_used` in `mobile-devices.json` is written when a request authenticates,
+  at most once every ten minutes per device, because phones poll constantly.
+  Records from builds before this field show "Not recorded" until the device
+  connects, so give a device time to connect before treating it as unused.
+- Removal exists only in this window. Neither the HTTP bridge nor MCP offers
+  it, so a paired device cannot revoke another.
+
 ### Why PNG (not text-cell QR)
 
 A QR rendered into terminal cells is distorted by non-square cells and any
@@ -371,6 +392,7 @@ then `window.set_window_position(ScreenPoint)` is applied post-creation.
 | `wezterm-gui/src/overlay/harbor_remote.rs` | Remote workspace overlay (screen poll, draft at the remote cursor, allowlisted keys) |
 | `wezterm-gui/src/commands.rs` | **Pairing** menu items (`HarborPairMobile`, `HarborNewMobilePairQr`, `HarborCopyMobilePairUri`, …) |
 | `wezterm-gui/src/termwindow/harbor_pairing.rs` | Pairing menu actions; opens QR + copies URI, notifications |
+| `wezterm-gui/src/overlay/harbor_devices.rs` | **Paired Devices…** list and removal |
 | `wezterm-gui/src/termwindow/mod.rs` | Dispatches pairing key assignments; window centering in `new_window` |
 | `wezterm-gui/src/frontend.rs` | `harbor_mobile::ensure_running()` at startup; `first_window()` helper |
 | `wezterm-gui/src/harbor_workspace.rs` | Sidebar widths (default 480 / min 360, legacy 240 migration) |
@@ -413,7 +435,7 @@ then `window.set_window_position(ScreenPoint)` is applied post-creation.
   color scheme on the Mac is what the phone paints.
 - The mobile app can remove an individual local pairing, but this does not
   revoke or delete the corresponding record in desktop
-  `state_dir()/mobile-devices.json`. Tokens do not expire and there is no
-  server-side revoke UI/API yet. Treat clearing desktop state as an explicit
-  administrative operation because it invalidates paired clients.
+  `state_dir()/mobile-devices.json`. Tokens do not expire. Remove the record on
+  the desktop with **Pairing ▸ Paired Devices…**; see
+  [Paired devices](#paired-devices). The bridge has no revoke API on purpose.
 - iOS: same codebase, not yet tested on device/simulator.

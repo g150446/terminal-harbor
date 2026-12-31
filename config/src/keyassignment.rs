@@ -620,6 +620,8 @@ pub enum KeyAssignment {
     /// Open the Tailscale pairing prompt.
     HarborPairPeerTailscale,
     HarborToggleTailnetPair,
+    /// List the devices paired with this computer, and remove them.
+    HarborShowPairedDevices,
     /// Allow or refuse full access to this computer for the Harbor that paired
     /// with this client id.
     HarborToggleFullAccess(String),
