@@ -100,6 +100,9 @@ pub struct RemoteWorkspace {
     pub directory: String,
     pub activity: WorkspaceActivity,
     pub selected: bool,
+    /// `None` without a running agent, and for hosts older than bridge 1.6.0.
+    pub agent: Option<String>,
+    pub summary: Option<String>,
 }
 
 /// Zero-based position relative to the first line of `RemoteScreen::text`,
@@ -512,6 +515,11 @@ fn parse_workspaces(value: &serde_json::Value) -> Vec<RemoteWorkspace> {
                 .or_else(|| item.get("name").and_then(|value| value.as_str()))
                 .unwrap_or("workspace")
                 .to_string();
+            let text = |key: &str| {
+                item.get(key)
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string)
+            };
             Some(RemoteWorkspace {
                 id,
                 directory,
@@ -524,6 +532,8 @@ fn parse_workspaces(value: &serde_json::Value) -> Vec<RemoteWorkspace> {
                     .get("selected")
                     .and_then(|value| value.as_bool())
                     .unwrap_or(false),
+                agent: text("agent"),
+                summary: text("summary"),
             })
         })
         .collect()
@@ -1553,6 +1563,33 @@ pub fn endpoint_order_for_tests(endpoints: &[PeerEndpoint], last: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_workspaces_keep_the_agent_and_its_summary() {
+        let rows = parse_workspaces(&serde_json::json!({"workspaces": [
+            {"id": "a", "directory": "harbor", "agent": "Claude", "summary": "作業中"},
+            {"id": "b", "directory": "home", "agent": null, "summary": null},
+            {"id": "c", "name": "older-host"},
+        ]}));
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.id.as_str(),
+                    row.agent.as_deref(),
+                    row.summary.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("a", Some("Claude"), Some("作業中")),
+                ("b", None, None),
+                ("c", None, None),
+            ]
+        );
+    }
 
     #[test]
     fn screen_cursor_is_optional_and_bounded_by_the_request() {

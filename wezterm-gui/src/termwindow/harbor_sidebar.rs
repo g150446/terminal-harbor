@@ -249,6 +249,37 @@ fn wrapped_text_element(
         .colors(colors)
 }
 
+/// A workspace row, local or remote: its title line, then the agent lines.
+fn workspace_row_element(
+    font: &std::rc::Rc<wezterm_font::LoadedFont>,
+    title: &str,
+    agent: Option<&str>,
+    summary: Option<&str>,
+    max_cols: usize,
+    colors: ElementColors,
+    muted: LinearRgba,
+) -> Element {
+    let mut kids = vec![wrapped_text_element(font, title, max_cols, colors.clone())];
+    if let Some(detail) = workspace_detail(agent, summary, max_cols.saturating_sub(2)) {
+        // `workspace_detail` already truncated each line to `max_cols - 2` and
+        // added the 2-space indent, so wrapping at `max_cols` here only splits
+        // on the newline between them.
+        kids.push(wrapped_text_element(
+            font,
+            &detail,
+            max_cols,
+            ElementColors {
+                border: BorderColor::default(),
+                bg: InheritableColor::Inherited,
+                text: muted.into(),
+            },
+        ));
+    }
+    Element::new(font, ElementContent::Children(kids))
+        .display(DisplayType::Block)
+        .colors(colors)
+}
+
 impl crate::TermWindow {
     pub fn harbor_sidebar_width(&self) -> usize {
         let min_window = harbor_workspace::SIDEBAR_DEFAULT_WIDTH + 320;
@@ -450,16 +481,20 @@ impl crate::TermWindow {
                     selected_row = Some((children.len(), remote.id.clone()));
                 }
                 let (colors, hover) = Self::sidebar_colors(remote.selected);
+                let title = format!(
+                    "{}  {}",
+                    remote.activity.glyph(),
+                    truncate_line(&remote.directory, max_cols.saturating_sub(3))
+                );
                 children.push(
-                    wrapped_text_element(
+                    workspace_row_element(
                         &font,
-                        &format!(
-                            "{}  {}",
-                            remote.activity.glyph(),
-                            truncate_line(&remote.directory, max_cols.saturating_sub(3))
-                        ),
+                        &title,
+                        remote.agent.as_deref(),
+                        remote.summary.as_deref(),
                         max_cols,
                         colors,
+                        muted,
                     )
                     .item_type(UIItemType::HarborRemoteWorkspace {
                         server_id: peer.server_id.clone(),
@@ -490,47 +525,28 @@ impl crate::TermWindow {
             // Line 1 is the live directory; the creation-time workspace name is
             // deliberately not shown, since it never follows `cd` or tab
             // switches.
-            let title = wrapped_text_element(
-                &font,
-                &workspace_title_line(index, row.activity.glyph(), &row.directory, max_cols),
-                max_cols,
-                colors.clone(),
-            );
-            let mut kids = vec![title];
-            if let Some(detail) = workspace_detail(
-                row.agent.as_deref(),
-                row.summary.as_deref(),
-                max_cols.saturating_sub(2),
-            ) {
-                // `workspace_detail` already truncated each line to
-                // `max_cols - 2` and added the 2-space indent, so wrapping at
-                // `max_cols` here only splits on the newline between them.
-                kids.push(wrapped_text_element(
-                    &font,
-                    &detail,
-                    max_cols,
-                    ElementColors {
-                        border: BorderColor::default(),
-                        bg: InheritableColor::Inherited,
-                        text: muted.into(),
-                    },
-                ));
-            }
+            let title = workspace_title_line(index, row.activity.glyph(), &row.directory, max_cols);
             children.push(
-                Element::new(&font, ElementContent::Children(kids))
-                    .display(DisplayType::Block)
-                    .item_type(UIItemType::HarborWorkspace(row.workspace.mux_workspace))
-                    .line_height(Some(1.25))
-                    .padding(BoxDimension {
-                        left: Dimension::Pixels(16.),
-                        right: Dimension::Pixels(12.),
-                        top: Dimension::Pixels(7.),
-                        bottom: Dimension::Pixels(7.),
-                    })
-                    .min_width(Some(Dimension::Pixels(content_width)))
-                    .max_width(Some(Dimension::Pixels(content_width)))
-                    .colors(colors)
-                    .hover_colors(hover),
+                workspace_row_element(
+                    &font,
+                    &title,
+                    row.agent.as_deref(),
+                    row.summary.as_deref(),
+                    max_cols,
+                    colors,
+                    muted,
+                )
+                .item_type(UIItemType::HarborWorkspace(row.workspace.mux_workspace))
+                .line_height(Some(1.25))
+                .padding(BoxDimension {
+                    left: Dimension::Pixels(16.),
+                    right: Dimension::Pixels(12.),
+                    top: Dimension::Pixels(7.),
+                    bottom: Dimension::Pixels(7.),
+                })
+                .min_width(Some(Dimension::Pixels(content_width)))
+                .max_width(Some(Dimension::Pixels(content_width)))
+                .hover_colors(hover),
             );
         }
 

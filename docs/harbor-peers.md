@@ -147,7 +147,8 @@ or fallback to local creation.
 ## Using a remote workspace
 
 A remote row shows the live directory basename from the additive `directory`
-field (falling back to `name`). Clicking it:
+field (falling back to `name`), then the running agent and its one-line summary
+from `agent` and `summary`, as a local row does. Clicking it:
 
 1. `POST /v1/workspaces/{id}/activate` on the host machine
 2. Opens a local overlay that polls `GET /screen` about once a second

@@ -374,11 +374,12 @@ label without the tailnet, or the macOS computer name when Tailscale has never
 reported one; the peer poller resolves it, never the layout. The words come
 first so that truncation cuts the device name. Without peers there is no local
 heading. The peer's
-workspace rows use the same activity glyph and directory basename as local
-rows, without the 1-based index prefix. They must not run `SwitchToWorkspace`
-locally: a click opens the remote screen overlay and sends input over the
-mobile bridge. Full remote paths stay
-off the sidebar. Pair URIs, tokens, Tailscale node ids, and secrets stay out of
+workspace rows use the same activity glyph, directory basename, and agent lines
+as local rows, without the 1-based index prefix. The agent name and summary are
+the additive `agent` and `summary` fields of the peer's `/v1/workspaces`, so a
+host older than API 1.6.0 shows only the directory. They must not run
+`SwitchToWorkspace` locally: a click opens the remote screen overlay and sends
+input over the mobile bridge. Full remote paths stay off the sidebar. Pair URIs, tokens, Tailscale node ids, and secrets stay out of
 the sidebar, logs, and commits. See [`harbor-peers.md`](harbor-peers.md).
 
 Pairing controls are not sidebar rows. **Pair Mobile…**, both **Pair Another
