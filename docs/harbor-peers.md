@@ -86,6 +86,9 @@ Turn the switch off when pairing is done. HMAC still protects integrity after
 pairing; the bridge remains plain HTTP on `:7780`, so nothing here hides
 request or response bodies from another node on the tailnet.
 
+Each device in the sidebar has a rule above its heading, and this computer's
+rows follow under `This Mac · <device name>`.
+
 The sidebar, Pairing menu and MCP peer list use the device name from the
 paired desktop’s Tailscale MagicDNS endpoint (only the first DNS label).
 If the host reports only an address, the name comes from this computer’s own

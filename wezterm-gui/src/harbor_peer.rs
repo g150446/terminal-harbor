@@ -598,6 +598,7 @@ pub fn ensure_running() {
         .name("harbor-peer-poll".into())
         .spawn(|| loop {
             refresh_all();
+            refresh_local_label();
             thread::sleep(POLL_INTERVAL);
         })
         .expect("spawn harbor peer poller");
@@ -677,6 +678,41 @@ fn recent_tailscale_snapshot() -> Option<TailscaleSnapshot> {
     let snapshot = harbor_mobile::tailscale_snapshot();
     *cache = Some((Instant::now(), snapshot.clone()));
     snapshot
+}
+
+static LOCAL_LABEL: Mutex<String> = Mutex::new(String::new());
+
+/// This computer's name for the sidebar, in the same form as a peer's label.
+/// Empty until the poller has resolved it: that starts processes, which must
+/// not happen while the sidebar is being laid out.
+pub fn local_label() -> String {
+    LOCAL_LABEL.lock().clone()
+}
+
+fn local_label_from(snapshot: Option<&TailscaleSnapshot>) -> Option<String> {
+    magicdns_label(&snapshot?.self_node.as_ref()?.dns_name)
+}
+
+fn refresh_local_label() {
+    // The name is only shown next to other devices.
+    if INNER.lock().peers.is_empty() {
+        return;
+    }
+    let label = match local_label_from(recent_tailscale_snapshot().as_ref()) {
+        Some(label) => label,
+        // Keep the known name while Tailscale is off, as peers do.
+        None if !LOCAL_LABEL.lock().is_empty() => return,
+        None => harbor_mobile::device_name(),
+    };
+    let changed = {
+        let mut current = LOCAL_LABEL.lock();
+        let changed = *current != label;
+        *current = label;
+        changed
+    };
+    if changed {
+        notify_sidebar();
+    }
 }
 
 /// Keep the known name when neither side can report one right now.
@@ -1680,6 +1716,22 @@ mod tests {
             url: "https://renamed.example.ts.net".into(),
         }];
         assert_eq!(peer_label_from(&peer), "renamed");
+    }
+
+    #[test]
+    fn local_label_uses_the_device_name_without_the_tailnet() {
+        let mut snapshot = fixture_snapshot();
+        snapshot.self_node = Some(fixture_node(
+            "nSelf",
+            "Laptop",
+            "laptop.tailnet-abc123.ts.net.",
+            "1",
+            &["100.64.0.1"],
+        ));
+        assert_eq!(local_label_from(Some(&snapshot)).as_deref(), Some("laptop"));
+        snapshot.self_node = None;
+        assert_eq!(local_label_from(Some(&snapshot)), None);
+        assert_eq!(local_label_from(None), None);
     }
 
     #[test]

@@ -144,6 +144,15 @@ fn workspace_title_line(index: usize, glyph: &str, directory: &str, max_cols: us
     )
 }
 
+/// Heading above this computer's own rows. The fixed words come first so that a
+/// narrow sidebar truncates the device name, not the part that says "here".
+fn local_device_title(name: &str) -> String {
+    match name.trim() {
+        "" => "This Mac".to_string(),
+        name => format!("This Mac · {name}"),
+    }
+}
+
 /// Detail lines for a row: the agent name, then its one-line task summary.
 /// Returns `None` when no AI agent is running, which keeps the row down to its
 /// directory line.
@@ -344,31 +353,48 @@ impl crate::TermWindow {
             })),
         );
 
-        for peer in harbor_peer::snapshot() {
-            children.push(
-                wrapped_text_element(
-                    &font,
-                    &format!(
-                        "▸  {}",
-                        truncate_line(&peer.label, max_cols.saturating_sub(3))
-                    ),
-                    max_cols,
-                    ElementColors {
-                        border: BorderColor::default(),
-                        bg: navy.into(),
-                        text: teal.into(),
-                    },
-                )
-                .line_height(Some(1.35))
-                .padding(BoxDimension {
-                    left: Dimension::Pixels(16.),
-                    right: Dimension::Pixels(12.),
-                    top: Dimension::Pixels(8.),
-                    bottom: Dimension::Pixels(2.),
-                })
-                .min_width(Some(Dimension::Pixels(content_width)))
-                .max_width(Some(Dimension::Pixels(content_width))),
-            );
+        let device_heading = |label: &str| {
+            wrapped_text_element(
+                &font,
+                &format!("▸  {}", truncate_line(label, max_cols.saturating_sub(3))),
+                max_cols,
+                ElementColors {
+                    border: BorderColor::new(LinearRgba(0.17, 0.23, 0.27, 1.0)),
+                    bg: navy.into(),
+                    text: teal.into(),
+                },
+            )
+            .line_height(Some(1.35))
+            // The rule above the heading is what separates one device from
+            // the rows of the device before it.
+            .border(BoxDimension {
+                left: Dimension::Pixels(0.),
+                right: Dimension::Pixels(0.),
+                top: Dimension::Pixels(2.),
+                bottom: Dimension::Pixels(0.),
+            })
+            .margin(BoxDimension {
+                left: Dimension::Pixels(0.),
+                right: Dimension::Pixels(0.),
+                top: Dimension::Pixels(8.),
+                bottom: Dimension::Pixels(0.),
+            })
+            .padding(BoxDimension {
+                left: Dimension::Pixels(16.),
+                right: Dimension::Pixels(12.),
+                top: Dimension::Pixels(8.),
+                bottom: Dimension::Pixels(2.),
+            })
+            .min_width(Some(Dimension::Pixels(content_width)))
+            .max_width(Some(Dimension::Pixels(content_width)))
+        };
+
+        let peers = harbor_peer::snapshot();
+        // With no other device listed there is nothing to tell apart.
+        let local_heading =
+            (!peers.is_empty()).then(|| local_device_title(&harbor_peer::local_label()));
+        for peer in peers {
+            children.push(device_heading(&peer.label));
             if let Some(error) = peer.error.as_deref().filter(|value| !value.is_empty()) {
                 children.push(
                     wrapped_text_element(
@@ -453,6 +479,9 @@ impl crate::TermWindow {
             }
         }
 
+        if let Some(title) = local_heading {
+            children.push(device_heading(&title));
+        }
         for (index, row) in harbor_workspace::rows().into_iter().enumerate() {
             let (colors, hover) = Self::sidebar_colors(row.selected);
             if row.selected && remote_view.is_none() {
@@ -773,6 +802,15 @@ mod tests {
         new_workspace_directory, sidebar_visible_range, truncate_line, unicode_column_width,
         workspace_detail, workspace_title_line, wrap_sidebar_lines,
     };
+
+    #[test]
+    fn local_heading_keeps_this_mac_when_the_name_is_cut() {
+        assert_eq!(super::local_device_title("laptop"), "This Mac · laptop");
+        assert_eq!(super::local_device_title("  "), "This Mac");
+        let cut = super::truncate_line(&super::local_device_title("居間用のノートパソコン"), 16);
+        assert!(cut.starts_with("This Mac · "), "{cut}");
+        assert!(super::unicode_column_width(&cut, None) <= 16, "{cut}");
+    }
 
     #[test]
     fn remote_creation_ignores_repeats_and_does_not_follow_a_late_reply() {

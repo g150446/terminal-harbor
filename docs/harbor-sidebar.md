@@ -346,7 +346,13 @@ checked against it:
 
 ## Remote Harbor peers
 
-A paired Harbor appears as a host heading in the sidebar body. Its
+A paired Harbor appears as a host heading in the sidebar body, with a rule
+above it. When at least one is listed, this computer's own rows follow under a
+heading of the same form, `This Mac · <device name>`. The name is the MagicDNS
+label without the tailnet, or the macOS computer name when Tailscale has never
+reported one; the peer poller resolves it, never the layout. The words come
+first so that truncation cuts the device name. Without peers there is no local
+heading. The peer's
 workspace rows use the same activity glyph and directory basename as local
 rows, without the 1-based index prefix. They must not run `SwitchToWorkspace`
 locally: a click opens the remote screen overlay and sends input over the
