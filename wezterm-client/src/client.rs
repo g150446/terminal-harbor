@@ -121,7 +121,7 @@ fn process_unilateral_inner(pane_id: PaneId, local_domain_id: DomainId, decoded:
     .detach();
 }
 
-async fn process_unilateral_inner_async(
+pub(crate) async fn process_unilateral_inner_async(
     pane_id: PaneId,
     local_domain_id: DomainId,
     decoded: DecodedPdu,
@@ -140,6 +140,11 @@ async fn process_unilateral_inner_async(
     let client_domain = client_domain
         .downcast_ref::<ClientDomain>()
         .ok_or_else(|| anyhow!("domain {} is not a ClientDomain instance", local_domain_id))?;
+
+    let decoded = match client_domain.hold_until_attached(pane_id, decoded) {
+        Some(decoded) => decoded,
+        None => return Ok(()),
+    };
 
     // If we get a push for a pane that we don't yet know about,
     // it means that some other client has manipulated the mux

@@ -2,7 +2,7 @@ use crate::client::Client;
 use crate::pane::ClientPane;
 use anyhow::{anyhow, bail};
 use async_trait::async_trait;
-use codec::{ListPanesResponse, SpawnV2, SplitPane};
+use codec::{DecodedPdu, ListPanesResponse, SpawnV2, SplitPane};
 use config::keyassignment::SpawnTabDomain;
 use config::{SshDomain, TlsDomainClient, UnixDomain};
 use mux::connui::{ConnectionUI, ConnectionUIParams};
@@ -254,6 +254,9 @@ pub struct ClientDomain {
     config: ClientDomainConfig,
     label: String,
     inner: Mutex<Option<Arc<ClientInner>>>,
+    /// Pushes that arrived before the panes they are about existed here.
+    /// See [`ClientDomain::hold_until_attached`].
+    held_pushes: Mutex<Vec<(PaneId, DecodedPdu)>>,
     local_domain_id: DomainId,
 }
 
@@ -404,8 +407,32 @@ impl ClientDomain {
             config,
             label,
             inner: Mutex::new(None),
+            held_pushes: Mutex::new(vec![]),
             local_domain_id,
         }
+    }
+
+    /// Keep a push for later if this domain is still attaching, otherwise hand
+    /// it back to be applied now.
+    ///
+    /// The server starts pushing as soon as the connection opens, which is
+    /// before the pane list has been received and turned into local panes. It
+    /// reports some state, such as the foreground process, only when that
+    /// changes, so a push dropped here is never repeated.
+    pub(crate) fn hold_until_attached(
+        &self,
+        pane_id: PaneId,
+        decoded: DecodedPdu,
+    ) -> Option<DecodedPdu> {
+        if self.inner().is_some() {
+            return Some(decoded);
+        }
+        self.held_pushes.lock().unwrap().push((pane_id, decoded));
+        None
+    }
+
+    fn take_held_pushes(&self) -> Vec<(PaneId, DecodedPdu)> {
+        std::mem::take(&mut *self.held_pushes.lock().unwrap())
     }
 
     fn inner(&self) -> Option<Arc<ClientInner>> {
@@ -707,7 +734,7 @@ impl ClientDomain {
         Ok(())
     }
 
-    fn finish_attach(
+    async fn finish_attach(
         domain_id: DomainId,
         client: Client,
         panes: ListPanesResponse,
@@ -732,6 +759,16 @@ impl ClientDomain {
         *domain.inner.lock().unwrap() = Some(Arc::clone(&inner));
 
         Self::process_pane_list(inner, panes, primary_window_id)?;
+
+        // Apply these here rather than in tasks of their own, so that a newer
+        // push that is already queued cannot be overwritten by an older one.
+        for (pane_id, decoded) in domain.take_held_pushes() {
+            if let Err(err) =
+                crate::client::process_unilateral_inner_async(pane_id, domain_id, decoded).await
+            {
+                log::debug!("push held for remote pane {pane_id} was not applied: {err:#}");
+            }
+        }
 
         Ok(())
     }
@@ -936,6 +973,8 @@ impl Domain for ClientDomain {
 
         let domain_id = self.local_domain_id;
         let config = self.config.clone();
+        // Anything held belongs to an earlier connection.
+        self.take_held_pushes();
 
         let activity = mux::activity::Activity::new();
         let ui = ConnectionUI::with_params(ConnectionUIParams {
@@ -974,7 +1013,7 @@ impl Domain for ClientDomain {
                     "Server has {} tabs.  Attaching to local UI...\n",
                     panes.tabs.len()
                 ));
-                ClientDomain::finish_attach(domain_id, client, panes, window_id)
+                ClientDomain::finish_attach(domain_id, client, panes, window_id).await
             }
         })
         .await
@@ -1004,5 +1043,52 @@ impl Domain for ClientDomain {
         } else {
             DomainState::Detached
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codec::{NotifyAlert, Pdu};
+    use wezterm_term::Alert;
+
+    fn process_push(pane_id: PaneId, value: &str) -> DecodedPdu {
+        DecodedPdu {
+            serial: 0,
+            pdu: Pdu::NotifyAlert(NotifyAlert {
+                pane_id,
+                alert: Alert::SetUserVar {
+                    name: "TH_PANE_PROCESS".to_string(),
+                    value: value.to_string(),
+                },
+            }),
+        }
+    }
+
+    #[test]
+    fn pushes_that_beat_the_pane_list_are_kept_in_order() {
+        Mux::set_mux(&Arc::new(Mux::new(None)));
+        let domain = ClientDomain::new(ClientDomainConfig::Unix(UnixDomain::default()));
+
+        for (pane_id, value) in [(7, "zsh"), (7, "claude"), (9, "codex")] {
+            assert!(domain
+                .hold_until_attached(pane_id, process_push(pane_id, value))
+                .is_none());
+        }
+
+        let held: Vec<_> = domain
+            .take_held_pushes()
+            .into_iter()
+            .map(|(pane_id, decoded)| (pane_id, decoded.pdu))
+            .collect();
+        assert_eq!(
+            held,
+            vec![
+                (7, process_push(7, "zsh").pdu),
+                (7, process_push(7, "claude").pdu),
+                (9, process_push(9, "codex").pdu),
+            ]
+        );
+        assert!(domain.take_held_pushes().is_empty());
     }
 }

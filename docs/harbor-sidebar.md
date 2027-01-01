@@ -106,6 +106,14 @@ enough. `ClientPane::new` also requests one render push at attach: background
 workspaces are never painted, so without that request the var would stay empty
 until the user focused the row.
 
+The server pushes from the moment the GUI connects, before the GUI has received
+the pane list and created its panes. Because the var is sent only on change, a
+push lost in that gap is never repeated, and the busiest panes, such as an agent
+at work during a preserving restart, lost theirs most often. `ClientDomain`
+therefore holds pushes that arrive while it is attaching and applies them, in
+order, once the panes exist. This lives in the GUI process, so a preserving
+restart ships it.
+
 The constant is duplicated in both crates and pinned by the
 `pane_process_user_var_matches_the_mux_server` test — keep them equal.
 `AGENT_PROCESS_NAMES` is pinned against `KNOWN_AGENTS` by
