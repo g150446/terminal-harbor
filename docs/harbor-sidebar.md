@@ -203,6 +203,19 @@ invalidate the window:
   because its listeners read the CWD back through the renderable lock the
   delta handler holds. Only the window that describes the workspace (see
   Directory selection) is saved, and focusing a window saves its directory;
+- a request from another device. Without OSC 7 the host answers from a cache
+  that it refreshes only after being asked, so the push that follows `cd`
+  still carries the previous directory. Painting a pane keeps asking, but a
+  window nobody is looking at does not paint, and paired devices kept showing
+  the previous directory. `GET /v1/workspaces` therefore calls
+  `poll_described_panes()`, and `GET /screen` calls `poll_session_host()`, and
+  the new directory appears in a following poll: about ten seconds on the
+  viewed computer from the list alone, plus the viewer's own poll interval, and
+  sooner while its screen is open.
+  This runs in the computer being viewed, so that one needs the update. The
+  screen is built on a bridge thread, and a `ClientPane` polled off the GUI
+  thread aborts the process, so `poll_session_host()` always hands the request
+  to the GUI thread;
 - `MuxNotification::PaneFocused` after selecting another split pane;
 - GUI window focus, because it can change which window describes the
   workspace;

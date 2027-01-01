@@ -2177,6 +2177,7 @@ where
 }
 
 fn list_workspaces_json() -> anyhow::Result<String> {
+    harbor_workspace::poll_described_panes();
     let rows = harbor_workspace::rows();
     let workspaces: Vec<serde_json::Value> = rows
         .into_iter()
@@ -3729,6 +3730,7 @@ fn screen_text(
     pane: &std::sync::Arc<dyn mux::pane::Pane>,
     nlines: usize,
 ) -> anyhow::Result<String> {
+    harbor_workspace::poll_session_host(pane);
     let mirror = pane_mirror(pane, nlines)?;
 
     let mut json = serde_json::json!({

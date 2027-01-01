@@ -429,13 +429,56 @@ pub fn note_focused_window(window_id: mux::window::WindowId) {
     REGISTRY.lock().focused_windows.insert(workspace, window_id);
 }
 
-fn active_directory_for_workspace(mux: &Mux, workspace: &HarborWorkspace) -> String {
-    let active = workspace_windows(mux, &workspace.mux_workspace)
+fn workspace_active_pane(
+    mux: &Mux,
+    workspace: &HarborWorkspace,
+) -> Option<std::sync::Arc<dyn mux::pane::Pane>> {
+    let window_id = workspace_windows(mux, &workspace.mux_workspace)
         .into_iter()
-        .next()
-        .and_then(|window_id| mux.get_active_tab_for_window(window_id))
-        .and_then(|tab| tab.get_active_pane())
-        .and_then(|pane| pane_directory_name(&pane));
+        .next()?;
+    mux.get_active_tab_for_window(window_id)?.get_active_pane()
+}
+
+/// Ask the session host whether anything about `pane` changed.
+///
+/// The host finds the directory of a shell without OSC 7 by inspecting the
+/// process, and answers from a cache that it refreshes only after being asked.
+/// The push that follows `cd` therefore still carries the old directory, and
+/// the new one needs a later request. Painting a pane makes those requests, but
+/// a window nobody is looking at does not paint, so another device reading this
+/// Harbor would keep seeing the old directory. A client pane rate limits this
+/// itself, and an empty range asks for no lines.
+///
+/// A client pane polls with `promise::spawn::spawn`, whose task aborts the
+/// process unless it was spawned on the GUI thread. The bridge builds screens
+/// on its own threads, so always hand the request over rather than trusting
+/// each caller to be on the right one.
+pub fn poll_session_host(pane: &std::sync::Arc<dyn mux::pane::Pane>) {
+    let pane = std::sync::Arc::clone(pane);
+    promise::spawn::spawn_into_main_thread(async move {
+        pane.get_changed_since(0..0, pane.get_current_seqno());
+    })
+    .detach();
+}
+
+/// [`poll_session_host`] for the pane that describes each workspace. The
+/// answers arrive later, so they show in the next reading of [`rows`].
+pub fn poll_described_panes() {
+    let mux = Mux::get();
+    let workspaces = {
+        let mut registry = REGISTRY.lock();
+        load_if_needed(&mut registry);
+        registry.state.workspaces.clone()
+    };
+    for workspace in &workspaces {
+        if let Some(pane) = workspace_active_pane(&mux, workspace) {
+            poll_session_host(&pane);
+        }
+    }
+}
+
+fn active_directory_for_workspace(mux: &Mux, workspace: &HarborWorkspace) -> String {
+    let active = workspace_active_pane(mux, workspace).and_then(|pane| pane_directory_name(&pane));
     active
         .or_else(|| workspace.last_cwd.as_deref().and_then(directory_name))
         .or_else(|| workspace.root.as_deref().and_then(directory_name))
@@ -1447,5 +1490,127 @@ mod tests {
             Some("日本語".to_string())
         );
         assert_eq!(directory_name(Path::new("/")), Some("/".to_string()));
+    }
+
+    /// Records the thread that asked it for changes; nothing else is used.
+    struct PolledPane {
+        polled_on: Mutex<Vec<std::thread::ThreadId>>,
+    }
+
+    impl mux::pane::Pane for PolledPane {
+        fn pane_id(&self) -> mux::pane::PaneId {
+            unimplemented!()
+        }
+        fn get_cursor_position(&self) -> mux::renderable::StableCursorPosition {
+            unimplemented!()
+        }
+        fn get_current_seqno(&self) -> termwiz::surface::SequenceNo {
+            0
+        }
+        fn get_changed_since(
+            &self,
+            _: std::ops::Range<wezterm_term::StableRowIndex>,
+            _: termwiz::surface::SequenceNo,
+        ) -> rangeset::RangeSet<wezterm_term::StableRowIndex> {
+            self.polled_on.lock().push(std::thread::current().id());
+            rangeset::RangeSet::new()
+        }
+        fn with_lines_mut(
+            &self,
+            _: std::ops::Range<wezterm_term::StableRowIndex>,
+            _: &mut dyn mux::pane::WithPaneLines,
+        ) {
+            unimplemented!()
+        }
+        fn for_each_logical_line_in_stable_range_mut(
+            &self,
+            _: std::ops::Range<wezterm_term::StableRowIndex>,
+            _: &mut dyn mux::pane::ForEachPaneLogicalLine,
+        ) {
+            unimplemented!()
+        }
+        fn get_logical_lines(
+            &self,
+            _: std::ops::Range<wezterm_term::StableRowIndex>,
+        ) -> Vec<mux::pane::LogicalLine> {
+            unimplemented!()
+        }
+        fn get_lines(
+            &self,
+            _: std::ops::Range<wezterm_term::StableRowIndex>,
+        ) -> (wezterm_term::StableRowIndex, Vec<wezterm_term::Line>) {
+            unimplemented!()
+        }
+        fn get_dimensions(&self) -> mux::renderable::RenderableDimensions {
+            unimplemented!()
+        }
+        fn get_title(&self) -> String {
+            unimplemented!()
+        }
+        fn send_paste(&self, _: &str) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        fn reader(&self) -> anyhow::Result<Option<Box<dyn std::io::Read + Send>>> {
+            unimplemented!()
+        }
+        fn writer(&self) -> parking_lot::MappedMutexGuard<'_, dyn std::io::Write> {
+            unimplemented!()
+        }
+        fn resize(&self, _: wezterm_term::TerminalSize) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        fn key_down(
+            &self,
+            _: wezterm_term::KeyCode,
+            _: wezterm_term::KeyModifiers,
+        ) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        fn key_up(
+            &self,
+            _: wezterm_term::KeyCode,
+            _: wezterm_term::KeyModifiers,
+        ) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        fn mouse_event(&self, _: wezterm_term::MouseEvent) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        fn is_dead(&self) -> bool {
+            unimplemented!()
+        }
+        fn palette(&self) -> wezterm_term::color::ColorPalette {
+            unimplemented!()
+        }
+        fn domain_id(&self) -> mux::domain::DomainId {
+            unimplemented!()
+        }
+        fn is_mouse_grabbed(&self) -> bool {
+            unimplemented!()
+        }
+        fn is_alt_screen_active(&self) -> bool {
+            unimplemented!()
+        }
+        fn get_current_working_dir(&self, _: CachePolicy) -> Option<url::Url> {
+            unimplemented!()
+        }
+    }
+
+    #[test]
+    fn session_host_poll_from_a_bridge_thread_runs_on_the_gui_thread() {
+        // A client pane aborts the whole process when polled anywhere else,
+        // and the bridge asks from its own threads.
+        let gui = promise::spawn::SimpleExecutor::new();
+        let pane = std::sync::Arc::new(PolledPane {
+            polled_on: Mutex::new(vec![]),
+        });
+        let shared: std::sync::Arc<dyn mux::pane::Pane> = pane.clone();
+        std::thread::spawn(move || poll_session_host(&shared))
+            .join()
+            .unwrap();
+        assert!(pane.polled_on.lock().is_empty());
+
+        gui.tick().unwrap();
+        assert_eq!(*pane.polled_on.lock(), vec![std::thread::current().id()]);
     }
 }
